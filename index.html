@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vault — Coffre-Fort Zero-Knowledge</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#0f172a" />
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; display: flex; justify-content: center; }
+    .container { width: 100%; max-width: 540px; }
+    .card { background: #1e293b; border-radius: 14px; padding: 20px; margin-bottom: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); }
+    button { background: #2563eb; color: white; border: none; padding: 12px 18px; border-radius: 8px; font-weight: 600; cursor: pointer; width: 100%; font-size: 15px; margin-top: 8px; }
+    button.secondary { background: #334155; }
+    button.danger { background: #dc2626; width: auto; padding: 6px 12px; font-size: 13px; }
+    input[type="text"], textarea { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: white; margin-top: 8px; }
+    .file-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #334155; }
+    .hidden { display: none; }
+    .status { font-size: 13px; color: #94a3b8; margin-top: 10px; text-align: center; }
+    code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 12px; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>🔐 Vault</h2>
+
+    <!-- ÉCRAN DE CONNEXION -->
+    <div id="login-view" class="card">
+      <p>Authentifiez-vous par biométrie pour déchiffrer le coffre.</p>
+      <button id="btn-unlock">Déverrouiller (Empreinte / Face ID)</button>
+      <button id="btn-show-setup" class="secondary">Initialiser / Ajouter un appareil</button>
+      <div id="login-status" class="status"></div>
+    </div>
+
+    <!-- ÉCRAN D'ENRÔLEMENT (1ère fois ou 2e utilisateur) -->
+    <div id="setup-view" class="card hidden">
+      <h3>Configuration Biométrique</h3>
+      <p style="font-size:14px; color:#cbd5e1;">1. Créez votre Passkey sur cet appareil :</p>
+      <input type="text" id="setup-username" placeholder="Nom (ex: Clément)" />
+      <button id="btn-register-passkey">Créer ma clé biométrique</button>
+      <div id="setup-output" class="hidden" style="margin-top:12px;">
+        <p style="font-size:13px;">Copiez ce JSON dans la variable <code>ALLOWED_USERS_JSON</code> sur Scaleway :</p>
+        <textarea id="public-key-json" rows="4" readonly></textarea>
+      </div>
+      <hr style="border-color:#334155; margin:16px 0;">
+      <p style="font-size:14px; color:#cbd5e1;">2. Clé Maître partagée (Base64) :</p>
+      <input type="text" id="master-key-input" placeholder="Collez la Clé Maître reçue ou générez-en une" />
+      <button id="btn-gen-master" class="secondary">Générer une nouvelle Clé Maître (Utilisateur 1)</button>
+      <button id="btn-bind-master">Lier la Clé Maître à ma biométrie</button>
+      <button id="btn-back-login" class="secondary">Retour</button>
+      <div id="setup-status" class="status"></div>
+    </div>
+
+    <!-- ÉCRAN DU COFFRE DÉVERROUILLÉ -->
+    <div id="vault-view" class="hidden">
+      <div class="card">
+        <input type="file" id="file-input" style="display:none" />
+        <button id="btn-add-file">+ Ajouter un document chiffré</button>
+        <button id="btn-share-key" class="secondary">Afficher la Clé Maître (pour le 2e utilisateur)</button>
+        <div id="vault-status" class="status"></div>
+      </div>
+      <div class="card">
+        <h3>Documents (<span id="file-count">0</span>)</h3>
+        <div id="file-list"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

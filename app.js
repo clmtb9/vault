@@ -431,6 +431,7 @@ async function openDocumentModal(fileMeta) {
     const btnDownload = document.getElementById('btn-action-download');
     if (btnDownload) {
       btnDownload.onclick = () => {
+        window.open(currentPreviewUrl, '_blank', 'noopener,noreferrer');
         const a = document.createElement('a');
         a.href = currentPreviewUrl;
         a.download = fileMeta.name;

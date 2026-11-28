@@ -132,7 +132,7 @@ export async function registerPasskey(username) {
     pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
     authenticatorSelection: {
       userVerification: 'required',
-      residentKey: 'required'
+      residentKey: 'preferred'
     },
     extensions: { prf: {} }
   });

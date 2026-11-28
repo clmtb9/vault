@@ -2,69 +2,315 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vault — Coffre-Fort Zero-Knowledge</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Vault</title>
   <link rel="manifest" href="./manifest.json" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#191919" media="(prefers-color-scheme: dark)" />
   <style>
-    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; display: flex; justify-content: center; }
-    .container { width: 100%; max-width: 540px; }
-    .card { background: #1e293b; border-radius: 14px; padding: 20px; margin-bottom: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); }
-    button { background: #2563eb; color: white; border: none; padding: 12px 18px; border-radius: 8px; font-weight: 600; cursor: pointer; width: 100%; font-size: 15px; margin-top: 8px; }
-    button.secondary { background: #334155; }
-    button.danger { background: #dc2626; width: auto; padding: 6px 12px; font-size: 13px; }
-    input[type="text"], textarea { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: white; margin-top: 8px; }
-    .file-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #334155; }
-    .hidden { display: none; }
-    .status { font-size: 13px; color: #94a3b8; margin-top: 10px; text-align: center; }
-    code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 12px; word-break: break-all; }
+    :root {
+      --bg: #fbfbfa;
+      --surface: #ffffff;
+      --surface-hover: #f4f4f2;
+      --border: #e6e6e4;
+      --text: #191919;
+      --text-muted: #787774;
+      --accent: #0071e3;
+      --accent-hover: #0062c4;
+      --danger: #e03e3e;
+      --danger-bg: rgba(224, 62, 62, 0.08);
+      --shadow: 0 1px 3px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.03);
+      --radius: 12px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #191919;
+        --surface: #202020;
+        --surface-hover: #2a2a2a;
+        --border: #2f2f2f;
+        --text: #ebebea;
+        --text-muted: #9b9a97;
+        --accent: #2997ff;
+        --accent-hover: #47a6ff;
+        --danger: #ff5c5c;
+        --danger-bg: rgba(255, 92, 92, 0.12);
+        --shadow: 0 4px 16px rgba(0,0,0,0.3);
+      }
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container { max-width: 720px; margin: 0 auto; padding: 20px 16px 80px; }
+    .hidden { display: none !important; }
+
+    /* Cards & Surfaces */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+
+    /* Typography */
+    h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 6px; }
+    h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 12px; }
+    p.subtitle { color: var(--text-muted); font-size: 14px; margin: 0 0 20px; }
+
+    /* Buttons */
+    button {
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      border-radius: 9px;
+      padding: 10px 16px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.15s ease;
+    }
+    button:hover { background: var(--surface-hover); }
+    button:active { transform: scale(0.98); }
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: transparent;
+      font-weight: 600;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button.danger { color: var(--danger); border-color: transparent; background: var(--danger-bg); }
+    button.icon-btn { padding: 8px 10px; border-radius: 8px; }
+    .full-width { width: 100%; }
+
+    /* Inputs */
+    input, select, textarea {
+      width: 100%;
+      font-family: inherit;
+      font-size: 14px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+
+    /* Login View */
+    .login-box { max-width: 400px; margin: 12vh auto 0; text-align: center; }
+    .lock-icon {
+      width: 52px; height: 52px; margin: 0 auto 16px;
+      background: var(--surface-hover); border: 1px solid var(--border);
+      border-radius: 14px; display: flex; align-items: center; justify-content: center;
+      font-size: 24px;
+    }
+
+    /* Top Header */
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--border);
+    }
+    .topbar-left { display: flex; align-items: center; gap: 10px; }
+    .topbar-actions { display: flex; gap: 8px; }
+
+    /* Search & Toolbar */
+    .toolbar { display: flex; gap: 8px; margin-bottom: 14px; }
+    .search-wrapper { position: relative; flex: 1; }
+    .search-wrapper input { padding-left: 34px; background: var(--surface); }
+    .search-icon {
+      position: absolute; left: 11px; top: 50%; transform: translateY(-50%);
+      color: var(--text-muted); font-size: 14px; pointer-events: none;
+    }
+
+    /* Folder Pills */
+    .folders-bar {
+      display: flex; align-items: center; gap: 6px; overflow-x: auto;
+      padding-bottom: 8px; margin-bottom: 16px; scrollbar-width: none;
+    }
+    .folders-bar::-webkit-scrollbar { display: none; }
+    .pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 13px; white-space: nowrap;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text-muted);
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .pill.active {
+      background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 500;
+    }
+    .pill-edit { opacity: 0.7; font-size: 11px; padding: 2px 4px; }
+    .pill-edit:hover { opacity: 1; }
+
+    /* File List */
+    .file-list { display: flex; flex-direction: column; gap: 8px; }
+    .file-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 14px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; transition: background 0.15s;
+    }
+    .file-row:hover { background: var(--surface-hover); }
+    .file-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; cursor: pointer; }
+    .file-badge {
+      width: 38px; height: 38px; border-radius: 8px; background: var(--bg);
+      border: 1px solid var(--border); display: flex; align-items: center; justify-content: center;
+      font-size: 18px; flex-shrink: 0;
+    }
+    .file-meta { min-width: 0; flex: 1; }
+    .file-title {
+      font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .file-sub { font-size: 12px; color: var(--text-muted); display: flex; gap: 8px; align-items: center; }
+    .tag-folder {
+      background: var(--bg); border: 1px solid var(--border); padding: 1px 6px;
+      border-radius: 4px; font-size: 11px;
+    }
+    .file-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+    /* Modal / Action Sheet */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.45); backdrop-filter: blur(4px);
+      display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 100;
+    }
+    .modal {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      width: 100%; max-width: 440px; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.25);
+    }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .modal-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+    .preview-frame {
+      width: 100%; max-height: 60vh; border-radius: 8px; border: 1px solid var(--border);
+      object-fit: contain; background: var(--bg); margin-top: 10px;
+    }
+
+    .status-text { font-size: 13px; color: var(--text-muted); margin-top: 12px; min-height: 18px; }
+    .empty-state {
+      text-align: center; padding: 48px 20px; color: var(--text-muted);
+      border: 1px dashed var(--border); border-radius: var(--radius); font-size: 14px;
+    }
   </style>
 </head>
 <body>
   <div class="container">
-    <h2>🔐 Vault</h2>
 
-    <!-- ÉCRAN DE CONNEXION -->
-    <div id="login-view" class="card">
-      <p>Authentifiez-vous par biométrie pour déchiffrer le coffre.</p>
-      <button id="btn-unlock">Déverrouiller (Empreinte / Face ID)</button>
-      <button id="btn-show-setup" class="secondary">Initialiser / Ajouter un appareil</button>
-      <div id="login-status" class="status"></div>
-    </div>
-
-    <!-- ÉCRAN D'ENRÔLEMENT (1ère fois ou 2e utilisateur) -->
-    <div id="setup-view" class="card hidden">
-      <h3>Configuration Biométrique</h3>
-      <p style="font-size:14px; color:#cbd5e1;">1. Créez votre Passkey sur cet appareil :</p>
-      <input type="text" id="setup-username" placeholder="Nom (ex: Clément)" />
-      <button id="btn-register-passkey">Créer ma clé biométrique</button>
-      <div id="setup-output" class="hidden" style="margin-top:12px;">
-        <p style="font-size:13px;">Copiez ce JSON dans la variable <code>ALLOWED_USERS_JSON</code> sur Scaleway :</p>
-        <textarea id="public-key-json" rows="4" readonly></textarea>
+    <!-- VUE 1 : VERROUILLÉ -->
+    <div id="login-view" class="card login-box">
+      <div class="lock-icon">🔒</div>
+      <h1>Coffre privé</h1>
+      <p class="subtitle">Chiffrement de bout en bout • Biométrie matérielle</p>
+      <button id="btn-unlock" class="primary full-width">Déverrouiller avec empreinte</button>
+      <div style="margin-top: 12px;">
+        <button id="btn-show-setup" class="full-width" style="border:none; color: var(--text-muted); font-size: 13px;">
+          Initialiser ou ajouter un appareil
+        </button>
       </div>
-      <hr style="border-color:#334155; margin:16px 0;">
-      <p style="font-size:14px; color:#cbd5e1;">2. Clé Maître partagée (Base64) :</p>
-      <input type="text" id="master-key-input" placeholder="Collez la Clé Maître reçue ou générez-en une" />
-      <button id="btn-gen-master" class="secondary">Générer une nouvelle Clé Maître (Utilisateur 1)</button>
-      <button id="btn-bind-master">Lier la Clé Maître à ma biométrie</button>
-      <button id="btn-back-login" class="secondary">Retour</button>
-      <div id="setup-status" class="status"></div>
+      <div id="login-status" class="status-text"></div>
     </div>
 
-    <!-- ÉCRAN DU COFFRE DÉVERROUILLÉ -->
+    <!-- VUE 2 : CONFIGURATION APPAREIL -->
+    <div id="setup-view" class="card hidden" style="max-width: 480px; margin: 4vh auto 0;">
+      <div class="modal-header">
+        <h2>Nouvel appareil</h2>
+        <button id="btn-back-login" class="icon-btn">✕</button>
+      </div>
+      <p class="subtitle">1. Créez votre clé biométrique et ajoutez-la sur Scaleway.</p>
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <input id="setup-username" type="text" placeholder="Nom de l'appareil (ex: iPhone Clément)" />
+        <button id="btn-register-passkey" class="primary" style="white-space:nowrap;">Créer clé</button>
+      </div>
+      <div id="setup-output" class="hidden" style="margin-bottom:16px;">
+        <textarea id="public-key-json" rows="3" readonly style="font-family:monospace; font-size:12px;"></textarea>
+      </div>
+
+      <hr style="border:none; border-top:1px solid var(--border); margin:18px 0;" />
+
+      <p class="subtitle">2. Liez votre Clé Maître à cette empreinte.</p>
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <input id="master-key-input" type="text" placeholder="Collez la Clé Maître..." />
+        <button id="btn-gen-master" style="white-space:nowrap;">Générer</button>
+      </div>
+      <button id="btn-bind-master" class="primary full-width">Lier la Clé Maître à ma biométrie</button>
+      <div id="setup-status" class="status-text"></div>
+    </div>
+
+    <!-- VUE 3 : COFFRE DÉVERROUILLÉ -->
     <div id="vault-view" class="hidden">
-      <div class="card">
-        <input type="file" id="file-input" style="display:none" />
-        <button id="btn-add-file">+ Ajouter un document chiffré</button>
-        <button id="btn-share-key" class="secondary">Afficher la Clé Maître (pour le 2e utilisateur)</button>
-        <div id="vault-status" class="status"></div>
+      <div class="topbar">
+        <div class="topbar-left">
+          <h1 style="font-size: 20px;">Mes documents</h1>
+          <span id="file-count" style="font-size:12px; color:var(--text-muted); background:var(--surface); border:1px solid var(--border); padding:2px 8px; border-radius:999px;">0</span>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-share-key" class="icon-btn" title="Partager la Clé Maître">🔑</button>
+          <button id="btn-lock-manual" class="icon-btn" title="Verrouiller maintenant">🔒 Verrouiller</button>
+        </div>
       </div>
-      <div class="card">
-        <h3>Documents (<span id="file-count">0</span>)</h3>
-        <div id="file-list"></div>
+
+      <!-- Recherche & Ajout -->
+      <div class="toolbar">
+        <div class="search-wrapper">
+          <span class="search-icon">🔍</span>
+          <input id="search-input" type="search" placeholder="Rechercher un document..." autocomplete="off" />
+        </div>
+        <button id="btn-add-file" class="primary">+ Ajouter</button>
+        <input id="file-input" type="file" class="hidden" />
+      </div>
+
+      <!-- Barre des dossiers -->
+      <div id="folders-bar" class="folders-bar"></div>
+
+      <!-- Statut opération -->
+      <div id="vault-status" class="status-text" style="margin-top:0; margin-bottom:10px;"></div>
+
+      <!-- Liste des fichiers -->
+      <div id="file-list" class="file-list"></div>
+    </div>
+
+  </div>
+
+  <!-- MODALE : OUVRIR AVEC / APERÇU -->
+  <div id="open-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="open-modal-title" style="margin:0; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Document</h2>
+        <button id="btn-close-open-modal" class="icon-btn">✕</button>
+      </div>
+      <div id="preview-container"></div>
+      <div class="modal-actions">
+        <button id="btn-action-share" class="primary full-width">📤 Ouvrir avec une application...</button>
+        <button id="btn-action-tab" class="full-width">🌐 Ouvrir dans le navigateur</button>
+        <button id="btn-action-download" class="full-width">⬇️ Enregistrer sur l'appareil</button>
       </div>
     </div>
   </div>
+
+  <!-- MODALE : DÉPLACER / RENOMMER FICHIER -->
+  <div id="edit-file-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 style="margin:0;">Modifier le document</h2>
+        <button id="btn-close-edit-modal" class="icon-btn">✕</button>
+      </div>
+      <label style="font-size:12px; color:var(--text-muted);">Nom du fichier</label>
+      <input id="edit-file-name" type="text" style="margin: 4px 0 12px;" />
+      <label style="font-size:12px; color:var(--text-muted);">Dossier</label>
+      <select id="edit-file-folder" style="margin: 4px 0 16px;"></select>
+      <button id="btn-save-file-meta" class="primary full-width">Enregistrer</button>
+    </div>
+  </div>
+
   <script type="module" src="./app.js"></script>
 </body>
 </html>

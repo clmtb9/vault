@@ -3,7 +3,7 @@ import { startRegistration, startAuthentication } from 'https://esm.sh/@simplewe
 // =========================================================================
 // SEULE LIGNE À MODIFIER : Collez l'URL de votre fonction Scaleway Serverless
 // =========================================================================
-const API_URL = 'https://vaultns4fnm0pvd-vault-auth.functions.fnc.fr-par.scw.cloud';
+const API_URL = 'https://vaultns4fnm0pvd-vault-auth.functions.fnc.fr-par.scw.cloud](https://vaultns4fnm0pvd-vault-auth.functions.fnc.fr-par.scw.cloud';
 const RP_ID = 'clmtb9.github.io';
 
 let sessionToken = null;

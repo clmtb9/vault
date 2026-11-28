@@ -130,7 +130,11 @@ export async function registerPasskey(username) {
     rp: { name: 'Vault Clmtb9', id: RP_ID },
     user: { id: bufToB64Url(crypto.getRandomValues(new Uint8Array(16))), name: username, displayName: username },
     pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
-    authenticatorSelection: { userVerification: 'required', residentKey: 'required' },
+    authenticatorSelection: {
+      authenticatorAttachment: 'platform',
+      userVerification: 'required',
+      residentKey: 'required'
+    },
     extensions: { prf: {} }
   });
   const { userEntry } = await apiCall({ action: 'reg-verify', challenge, credential: reg });

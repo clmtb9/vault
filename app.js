@@ -26,82 +26,6 @@ let activeTag = null;
 let searchQuery = '';
 let currentPreviewUrl = null;
 let pdfJsLib = null;
-let pcDownloadsDirHandle = null;
-
-const IDB_NAME = 'vault_pc_prefs';
-const IDB_STORE = 'handles';
-
-function openPrefsDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function getSavedDownloadsHandle() {
-  if (pcDownloadsDirHandle) return pcDownloadsDirHandle;
-  try {
-    const db = await openPrefsDb();
-    return await new Promise((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get('downloadsDir');
-      req.onsuccess = () => {
-        pcDownloadsDirHandle = req.result || null;
-        resolve(pcDownloadsDirHandle);
-      };
-      req.onerror = () => resolve(null);
-    });
-  } catch (_) {
-    return null;
-  }
-}
-
-async function saveDownloadsHandle(handle) {
-  pcDownloadsDirHandle = handle;
-  try {
-    const db = await openPrefsDb();
-    await new Promise((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(handle, 'downloadsDir');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch (_) {}
-}
-
-async function directSaveToPcDownloads(fileName, blob) {
-  if (!('showDirectoryPicker' in window) || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-    return false;
-  }
-  try {
-    let dirHandle = await getSavedDownloadsHandle();
-    if (dirHandle) {
-      let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
-      if (perm !== 'granted') {
-        perm = await dirHandle.requestPermission({ mode: 'readwrite' });
-      }
-      if (perm !== 'granted') dirHandle = null;
-    }
-    if (!dirHandle) {
-      dirHandle = await window.showDirectoryPicker({
-        id: 'vault-downloads',
-        mode: 'readwrite',
-        startIn: 'downloads'
-      });
-      await saveDownloadsHandle(dirHandle);
-    }
-    const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
-    const writable = await fileHandle.createWritable();
-    await writable.write(blob);
-    await writable.close();
-    return true;
-  } catch (err) {
-    if (err && err.name === 'AbortError') throw err;
-    return false;
-  }
-}
 
 // Initialisation de l'écran de connexion selon l'appareil (PC avec PIN vs Mobile)
 function refreshLoginMode() {
@@ -293,6 +217,8 @@ function lockNow() {
   const fileList = document.getElementById('file-list');
   if (fileList) fileList.innerHTML = '';
   closeOpenModal();
+  closeViewNoteModal();
+  closeEditNoteModal();
   document.getElementById('vault-view')?.classList.add('hidden');
   document.getElementById('login-view')?.classList.remove('hidden');
   document.getElementById('login-status').textContent = 'Coffre verrouillé.';
@@ -435,8 +361,11 @@ function renderTagsBar() {
   });
 }
 
-// --- FICHIERS ---
-function getFileIcon(mime) {
+// --- FICHIERS & NOTES CHIFFRÉES ---
+function getFileIcon(mime, item) {
+  if (item?.kind === 'note') {
+    return (item.secrets && item.secrets.length > 0) ? '🔐' : '🗒️';
+  }
   if (mime.startsWith('image/')) return '🖼️';
   if (mime === 'application/pdf') return '📄';
   if (mime.startsWith('text/')) return '📝';
@@ -462,7 +391,9 @@ function renderFiles() {
     if (terms.length > 0) {
       const folderName = vaultData.folders.find(fld => fld.id === f.folderId)?.name || '';
       const tagsStr = (f.tags || []).join(' ');
-      const haystack = normalizeStr(`${f.name} ${folderName} ${tagsStr}`);
+      const secretLabels = (f.secrets || []).map(s => s.label).join(' ');
+      const noteText = f.kind === 'note' ? (f.content || '') : '';
+      const haystack = normalizeStr(`${f.name} ${folderName} ${tagsStr} ${secretLabels} ${noteText}`);
       return terms.every(term => haystack.includes(term));
     }
     return true;
@@ -472,29 +403,33 @@ function renderFiles() {
   if (countEl) countEl.textContent = filtered.length;
 
   if (filtered.length === 0) {
-    list.innerHTML = `<div class="empty-state">Aucun document trouvé.</div>`;
+    list.innerHTML = `<div class="empty-state">Aucun document ou note trouvé.</div>`;
     return;
   }
 
   filtered.forEach((f) => {
     const folder = vaultData.folders.find(fld => fld.id === f.folderId);
-    const mime = inferMimeType(f);
+    const isNote = f.kind === 'note';
+    const mime = isNote ? 'application/x-vault-note' : inferMimeType(f);
     const row = document.createElement('div');
     row.className = 'file-row';
 
     const main = document.createElement('div');
     main.className = 'file-main';
-    main.onclick = () => openDocumentModal(f);
+    main.onclick = () => isNote ? openViewNoteModal(f) : openDocumentModal(f);
 
     const tagsHtml = (f.tags || []).map(t => `<span class="tag-chip">#${t}</span>`).join('');
+    const subMeta = isNote
+      ? `• ${(f.secrets && f.secrets.length > 0) ? `${f.secrets.length} secret(s)` : 'Note chiffrée'}`
+      : `• ${formatFileSize(f.size)}`;
 
     main.innerHTML = `
-      <div class="file-badge">${getFileIcon(mime)}</div>
+      <div class="file-badge">${getFileIcon(mime, f)}</div>
       <div class="file-meta">
         <div class="file-title">${f.name}</div>
         <div class="file-sub">
           <span>${f.date}</span>
-          <span>• ${formatFileSize(f.size)}</span>
+          <span>${subMeta}</span>
           ${folder ? `<span class="tag-folder">📁 ${folder.name}</span>` : ''}
           ${tagsHtml}
         </div>
@@ -504,11 +439,23 @@ function renderFiles() {
     const actions = document.createElement('div');
     actions.className = 'file-actions';
 
+    if (isNote && f.secrets && f.secrets.length > 0) {
+      const btnQuickCopy = document.createElement('button');
+      btnQuickCopy.className = 'icon-btn';
+      btnQuickCopy.textContent = '📋';
+      btnQuickCopy.title = `Copier ${f.secrets[0].label || 'le secret'}`;
+      btnQuickCopy.onclick = async (e) => {
+        e.stopPropagation();
+        await copyToClipboard(f.secrets[0].value, btnQuickCopy, '✅');
+      };
+      actions.appendChild(btnQuickCopy);
+    }
+
     const btnEdit = document.createElement('button');
     btnEdit.className = 'icon-btn';
     btnEdit.textContent = '✎';
-    btnEdit.title = 'Modifier nom, dossier ou tags';
-    btnEdit.onclick = () => openEditFileModal(f, false);
+    btnEdit.title = isNote ? 'Modifier la note / les secrets' : 'Modifier nom, dossier ou tags';
+    btnEdit.onclick = () => isNote ? openEditNoteModal(f) : openEditFileModal(f, false);
 
     const btnDel = document.createElement('button');
     btnDel.className = 'icon-btn danger';
@@ -626,24 +573,13 @@ async function openDocumentModal(fileMeta) {
 
     const btnDownload = document.getElementById('btn-action-download');
     if (btnDownload) {
-      btnDownload.onclick = async () => {
-        try {
-          const savedDirectly = await directSaveToPcDownloads(fileMeta.name, blob);
-          if (savedDirectly) {
-            status.textContent = `✅ "${fileMeta.name}" enregistré dans Téléchargements.`;
-            closeOpenModal();
-            return;
-          }
-          const a = document.createElement('a');
-          a.href = currentPreviewUrl;
-          a.download = fileMeta.name;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-        } catch (err) {
-          if (err && err.name === 'AbortError') return;
-          status.textContent = 'Erreur téléchargement : ' + err.message;
-        }
+      btnDownload.onclick = () => {
+        const a = document.createElement('a');
+        a.href = currentPreviewUrl;
+        a.download = fileMeta.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
       };
     }
 
@@ -735,16 +671,339 @@ async function deleteFileProtected(fileMeta) {
     await verifySensitiveAction();
 
     status.textContent = 'Suppression chiffrée en cours...';
-    await s3Delete(`files/${fileMeta.id}.enc`);
+    if (fileMeta.kind !== 'note') {
+      await s3Delete(`files/${fileMeta.id}.enc`);
+    }
     vaultData.files = vaultData.files.filter(item => item.id !== fileMeta.id);
     await saveVault();
     renderTagsBar();
     renderFiles();
-    status.textContent = 'Document supprimé.';
+    status.textContent = 'Élément supprimé.';
   } catch (e) {
     status.textContent = 'Suppression annulée : ' + e.message;
   }
 }
+
+// --- NOTES SÉCURISÉES & COFFRE À SECRETS ---
+async function copyToClipboard(text, btnEl, feedback = 'Copié !') {
+  try {
+    await navigator.clipboard.writeText(text || '');
+    if (btnEl) {
+      const prev = btnEl.textContent;
+      btnEl.textContent = feedback;
+      setTimeout(() => { btnEl.textContent = prev; }, 1400);
+    }
+  } catch (_) {}
+}
+
+function escapeHtml(str) {
+  return (str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderLightMarkdown(md) {
+  if (!md || !md.trim()) return '';
+  const lines = escapeHtml(md).split(/\r?\n/);
+  const html = [];
+  let inList = false;
+
+  const formatInline = (text) =>
+    text
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (inList) { html.push('</ul>'); inList = false; }
+      continue;
+    }
+    if (line.startsWith('### ')) {
+      if (inList) { html.push('</ul>'); inList = false; }
+      html.push(`<h3>${formatInline(line.slice(4))}</h3>`);
+    } else if (line.startsWith('## ')) {
+      if (inList) { html.push('</ul>'); inList = false; }
+      html.push(`<h2>${formatInline(line.slice(3))}</h2>`);
+    } else if (line.startsWith('# ')) {
+      if (inList) { html.push('</ul>'); inList = false; }
+      html.push(`<h1>${formatInline(line.slice(2))}</h1>`);
+    } else if (line.startsWith('- ') || line.startsWith('* ')) {
+      if (!inList) { html.push('<ul>'); inList = true; }
+      html.push(`<li>${formatInline(line.slice(2))}</li>`);
+    } else {
+      if (inList) { html.push('</ul>'); inList = false; }
+      html.push(`<p>${formatInline(rawLine)}</p>`);
+    }
+  }
+  if (inList) html.push('</ul>');
+  return html.join('');
+}
+
+function openViewNoteModal(noteItem) {
+  const titleEl = document.getElementById('view-note-title');
+  if (titleEl) titleEl.textContent = noteItem.name;
+
+  const secretsContainer = document.getElementById('view-note-secrets');
+  if (secretsContainer) {
+    secretsContainer.innerHTML = '';
+    const secrets = Array.isArray(noteItem.secrets) ? noteItem.secrets : [];
+    secrets.forEach((sec) => {
+      const row = document.createElement('div');
+      row.className = 'secret-row';
+
+      const lbl = document.createElement('div');
+      lbl.className = 'secret-label';
+      lbl.textContent = sec.label || 'Secret';
+
+      const val = document.createElement('div');
+      val.className = 'secret-value';
+      const isMasked = sec.masked !== false;
+      let revealed = !isMasked;
+      val.textContent = revealed ? sec.value : '••••••••••••';
+
+      row.append(lbl, val);
+
+      if (isMasked) {
+        const btnToggle = document.createElement('button');
+        btnToggle.className = 'icon-btn';
+        btnToggle.textContent = '👁️';
+        btnToggle.title = 'Afficher / Masquer';
+        btnToggle.onclick = () => {
+          revealed = !revealed;
+          val.textContent = revealed ? sec.value : '••••••••••••';
+          btnToggle.textContent = revealed ? '🙈' : '👁️';
+        };
+        row.appendChild(btnToggle);
+      }
+
+      const btnCopy = document.createElement('button');
+      btnCopy.className = 'icon-btn';
+      btnCopy.textContent = '📋 Copier';
+      btnCopy.style.fontSize = '12px';
+      btnCopy.onclick = () => copyToClipboard(sec.value, btnCopy, '✅ Copié');
+      row.appendChild(btnCopy);
+
+      secretsContainer.appendChild(row);
+    });
+  }
+
+  const bodyEl = document.getElementById('view-note-body');
+  if (bodyEl) {
+    if (noteItem.content && noteItem.content.trim()) {
+      bodyEl.innerHTML = renderLightMarkdown(noteItem.content);
+      bodyEl.classList.remove('hidden');
+    } else {
+      bodyEl.innerHTML = '';
+      bodyEl.classList.add('hidden');
+    }
+  }
+
+  const folderName = vaultData.folders.find(fld => fld.id === noteItem.folderId)?.name || 'Non classé';
+  const tagsDisplay = (noteItem.tags && noteItem.tags.length > 0)
+    ? noteItem.tags.map(t => '#' + t).join(', ')
+    : 'Aucun tag';
+
+  const detailsEl = document.getElementById('view-note-details');
+  if (detailsEl) {
+    detailsEl.innerHTML = `
+      <div class="details-label">Dossier</div>
+      <div class="details-value">📁 ${escapeHtml(folderName)}</div>
+      <div class="details-label">Tags</div>
+      <div class="details-value">${escapeHtml(tagsDisplay)}</div>
+      <div class="details-label">Modifié le</div>
+      <div class="details-value">${escapeHtml(noteItem.date)}</div>
+    `;
+  }
+
+  const btnCopyAll = document.getElementById('btn-copy-all-note');
+  if (btnCopyAll) {
+    btnCopyAll.onclick = () => {
+      const parts = [];
+      (noteItem.secrets || []).forEach(s => parts.push(`${s.label || 'Secret'}: ${s.value}`));
+      if (noteItem.content) parts.push(noteItem.content);
+      copyToClipboard(parts.join('\n'), btnCopyAll, '✅ Note copiée');
+    };
+  }
+
+  const btnEdit = document.getElementById('btn-edit-from-view-note');
+  if (btnEdit) {
+    btnEdit.onclick = () => {
+      closeViewNoteModal();
+      openEditNoteModal(noteItem);
+    };
+  }
+
+  document.getElementById('view-note-modal')?.classList.remove('hidden');
+}
+
+function closeViewNoteModal() {
+  document.getElementById('view-note-modal')?.classList.add('hidden');
+  const secretsContainer = document.getElementById('view-note-secrets');
+  if (secretsContainer) secretsContainer.innerHTML = '';
+  const bodyEl = document.getElementById('view-note-body');
+  if (bodyEl) bodyEl.innerHTML = '';
+}
+
+document.getElementById('btn-close-view-note')?.addEventListener('click', closeViewNoteModal);
+
+function addSecretEditorRow(container, initial = { label: '', value: '', masked: true }) {
+  const row = document.createElement('div');
+  row.className = 'secret-edit-row';
+
+  const labelInput = document.createElement('input');
+  labelInput.type = 'text';
+  labelInput.placeholder = 'Libellé (ex: Code PIN, IBAN, Mot de passe)';
+  labelInput.value = initial.label || '';
+
+  const valueInput = document.createElement('input');
+  valueInput.type = initial.masked !== false ? 'password' : 'text';
+  valueInput.placeholder = 'Valeur secrète...';
+  valueInput.value = initial.value || '';
+
+  const toggleMaskBtn = document.createElement('button');
+  toggleMaskBtn.type = 'button';
+  toggleMaskBtn.className = 'icon-btn';
+  toggleMaskBtn.textContent = initial.masked !== false ? '🔒' : '👁️';
+  toggleMaskBtn.title = 'Basculer masquage •••••• par défaut';
+  toggleMaskBtn.dataset.masked = initial.masked !== false ? 'true' : 'false';
+  toggleMaskBtn.onclick = () => {
+    const isNowMasked = toggleMaskBtn.dataset.masked !== 'true';
+    toggleMaskBtn.dataset.masked = isNowMasked ? 'true' : 'false';
+    valueInput.type = isNowMasked ? 'password' : 'text';
+    toggleMaskBtn.textContent = isNowMasked ? '🔒' : '👁️';
+  };
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'icon-btn danger';
+  removeBtn.textContent = '✕';
+  removeBtn.title = 'Retirer ce champ';
+  removeBtn.onclick = () => row.remove();
+
+  row.append(labelInput, valueInput, toggleMaskBtn, removeBtn);
+  container.appendChild(row);
+}
+
+function openEditNoteModal(existingNote = null) {
+  const isNew = !existingNote;
+  const heading = document.getElementById('edit-note-heading');
+  if (heading) heading.textContent = isNew ? 'Nouvelle note chiffrée' : 'Modifier la note chiffrée';
+
+  const titleInput = document.getElementById('note-title-input');
+  if (titleInput) titleInput.value = existingNote ? existingNote.name : '';
+
+  const tagsInput = document.getElementById('note-tags-input');
+  if (tagsInput) tagsInput.value = existingNote ? (existingNote.tags || []).join(', ') : '';
+
+  const contentInput = document.getElementById('note-content-input');
+  if (contentInput) contentInput.value = existingNote ? (existingNote.content || '') : '';
+
+  const folderSelect = document.getElementById('note-folder-select');
+  const defaultFolderId = existingNote
+    ? existingNote.folderId
+    : ((activeFolderId !== 'all' && activeFolderId !== 'unclassified') ? activeFolderId : null);
+
+  if (folderSelect) {
+    folderSelect.innerHTML = '<option value="">Non classé</option>';
+    vaultData.folders.forEach((fld) => {
+      const opt = document.createElement('option');
+      opt.value = fld.id;
+      opt.textContent = fld.name;
+      if (defaultFolderId === fld.id) opt.selected = true;
+      folderSelect.appendChild(opt);
+    });
+  }
+
+  const secretsEditor = document.getElementById('note-secrets-editor');
+  if (secretsEditor) {
+    secretsEditor.innerHTML = '';
+    const existingSecrets = existingNote && Array.isArray(existingNote.secrets) ? existingNote.secrets : [];
+    if (existingSecrets.length > 0) {
+      existingSecrets.forEach(s => addSecretEditorRow(secretsEditor, s));
+    } else {
+      addSecretEditorRow(secretsEditor, { label: '', value: '', masked: true });
+    }
+  }
+
+  const btnAddRow = document.getElementById('btn-add-secret-row');
+  if (btnAddRow && secretsEditor) {
+    btnAddRow.onclick = () => addSecretEditorRow(secretsEditor, { label: '', value: '', masked: true });
+  }
+
+  const btnSave = document.getElementById('btn-save-note');
+  if (btnSave) {
+    btnSave.onclick = async () => {
+      const title = titleInput?.value.trim();
+      if (!title) {
+        alert('Veuillez donner un titre à cette note.');
+        titleInput?.focus();
+        return;
+      }
+
+      const secrets = [];
+      secretsEditor?.querySelectorAll('.secret-edit-row').forEach((row) => {
+        const inputs = row.querySelectorAll('input');
+        const label = inputs[0]?.value.trim() || '';
+        const value = inputs[1]?.value || '';
+        const maskBtn = row.querySelector('button[data-masked]');
+        const masked = maskBtn ? maskBtn.dataset.masked === 'true' : true;
+        if (label || value) {
+          secrets.push({ label: label || 'Secret', value, masked });
+        }
+      });
+
+      const content = contentInput?.value || '';
+      const folderId = folderSelect?.value || null;
+      const tags = parseTagsInput(tagsInput?.value || '');
+      const dateStr = new Date().toLocaleDateString('fr-FR');
+
+      const status = document.getElementById('vault-status');
+      try {
+        closeEditNoteModal();
+        status.textContent = 'Chiffrement et sauvegarde de la note...';
+        if (existingNote) {
+          existingNote.name = title;
+          existingNote.folderId = folderId;
+          existingNote.tags = tags;
+          existingNote.secrets = secrets;
+          existingNote.content = content;
+          existingNote.date = dateStr;
+        } else {
+          vaultData.files.unshift({
+            id: crypto.randomUUID(),
+            kind: 'note',
+            name: title,
+            folderId,
+            tags,
+            secrets,
+            content,
+            date: dateStr
+          });
+        }
+        await saveVault();
+        renderTagsBar();
+        renderFiles();
+        status.textContent = '';
+      } catch (err) {
+        status.textContent = 'Erreur : ' + err.message;
+      }
+    };
+  }
+
+  document.getElementById('edit-note-modal')?.classList.remove('hidden');
+  titleInput?.focus();
+}
+
+function closeEditNoteModal() {
+  document.getElementById('edit-note-modal')?.classList.add('hidden');
+}
+
+document.getElementById('btn-close-edit-note')?.addEventListener('click', closeEditNoteModal);
+document.getElementById('btn-add-note')?.addEventListener('click', () => openEditNoteModal(null));
 
 // --- AJOUT DE FICHIER ---
 document.getElementById('btn-add-file').onclick = () => document.getElementById('file-input').click();

@@ -392,8 +392,8 @@
           <input id="search-input" type="search" placeholder="Nom, dossier ou #tag..." autocomplete="off" />
         </div>
         <button id="btn-add-note" title="Créer une note chiffrée ou enregistrer un secret">+ Note</button>
-        <button id="btn-add-file" class="primary">+ Fichier</button>
-        <input id="file-input" type="file" class="hidden" />
+        <button id="btn-add-file" class="primary">+ Fichier(s)</button>
+        <input id="file-input" type="file" multiple class="hidden" />
       </div>
 
       <div id="folders-bar" class="folders-bar"></div>
@@ -438,8 +438,10 @@
         <h2 id="edit-modal-heading" style="margin:0;">Modifier le document</h2>
         <button id="btn-close-edit-modal" class="icon-btn">✕</button>
       </div>
-      <label style="font-size:12px; color:var(--text-muted);">Nom du fichier</label>
-      <input id="edit-file-name" type="text" style="margin: 4px 0 12px;" />
+      <div id="edit-file-name-wrap">
+        <label style="font-size:12px; color:var(--text-muted);">Nom du fichier</label>
+        <input id="edit-file-name" type="text" style="margin: 4px 0 12px;" />
+      </div>
       <label style="font-size:12px; color:var(--text-muted);">Dossier</label>
       <select id="edit-file-folder" style="margin: 4px 0 12px;"></select>
       <label style="font-size:12px; color:var(--text-muted);">Tags (séparés par des virgules)</label>

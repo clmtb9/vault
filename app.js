@@ -613,16 +613,33 @@ function closeOpenModal() {
 document.getElementById('btn-close-open-modal')?.addEventListener('click', closeOpenModal);
 document.getElementById('btn-close-file-viewer')?.addEventListener('click', closeFileViewer);
 
-// --- MODALE ÉDITION ---
-function openEditFileModal(fileMeta, isNewUpload = false) {
-  const heading = document.getElementById('edit-modal-heading');
-  if (heading) heading.textContent = isNewUpload ? 'Classer le nouveau document' : 'Modifier le document';
+// --- MODALE ÉDITION (1 OU PLUSIEURS FICHIERS) ---
+function openEditFileModal(targetOrList, isNewUpload = false) {
+  const targets = Array.isArray(targetOrList) ? targetOrList : [targetOrList];
+  const isBatch = targets.length > 1;
+  const firstMeta = targets[0];
+  if (!firstMeta) return;
 
+  const heading = document.getElementById('edit-modal-heading');
+  if (heading) {
+    if (isBatch) {
+      heading.textContent = `Classer les ${targets.length} nouveaux documents`;
+    } else {
+      heading.textContent = isNewUpload ? 'Classer le nouveau document' : 'Modifier le document';
+    }
+  }
+
+  const nameWrap = document.getElementById('edit-file-name-wrap');
   const nameInput = document.getElementById('edit-file-name');
-  if (nameInput) nameInput.value = fileMeta.name;
+  if (isBatch) {
+    nameWrap?.classList.add('hidden');
+  } else {
+    nameWrap?.classList.remove('hidden');
+    if (nameInput) nameInput.value = firstMeta.name;
+  }
 
   const tagsInput = document.getElementById('edit-file-tags');
-  if (tagsInput) tagsInput.value = (fileMeta.tags || []).join(', ');
+  if (tagsInput) tagsInput.value = (firstMeta.tags || []).join(', ');
 
   const select = document.getElementById('edit-file-folder');
   if (select) {
@@ -631,7 +648,7 @@ function openEditFileModal(fileMeta, isNewUpload = false) {
       const opt = document.createElement('option');
       opt.value = fld.id;
       opt.textContent = fld.name;
-      if (fileMeta.folderId === fld.id) opt.selected = true;
+      if (firstMeta.folderId === fld.id) opt.selected = true;
       select.appendChild(opt);
     });
   }
@@ -639,11 +656,18 @@ function openEditFileModal(fileMeta, isNewUpload = false) {
   const saveBtn = document.getElementById('btn-save-file-meta');
   if (saveBtn) {
     saveBtn.onclick = async () => {
-      const newName = nameInput ? nameInput.value.trim() : fileMeta.name;
-      if (!newName) return;
-      fileMeta.name = newName;
-      if (select) fileMeta.folderId = select.value || null;
-      if (tagsInput) fileMeta.tags = parseTagsInput(tagsInput.value);
+      if (!isBatch) {
+        const newName = nameInput ? nameInput.value.trim() : firstMeta.name;
+        if (!newName) return;
+        firstMeta.name = newName;
+      }
+      const chosenFolder = select ? (select.value || null) : null;
+      const chosenTags = tagsInput ? parseTagsInput(tagsInput.value) : [];
+
+      targets.forEach((item) => {
+        item.folderId = chosenFolder;
+        item.tags = [...chosenTags];
+      });
 
       document.getElementById('edit-file-modal')?.classList.add('hidden');
       const status = document.getElementById('vault-status');
@@ -1005,40 +1029,51 @@ function closeEditNoteModal() {
 document.getElementById('btn-close-edit-note')?.addEventListener('click', closeEditNoteModal);
 document.getElementById('btn-add-note')?.addEventListener('click', () => openEditNoteModal(null));
 
-// --- AJOUT DE FICHIER ---
+// --- AJOUT DE FICHIER(S) ---
 document.getElementById('btn-add-file').onclick = () => document.getElementById('file-input').click();
 
 document.getElementById('file-input').onchange = async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
+  const files = Array.from(e.target.files || []);
+  if (files.length === 0) return;
   const status = document.getElementById('vault-status');
   try {
-    status.textContent = `Chiffrement de ${file.name}...`;
-    const buffer = await file.arrayBuffer();
-    const fileId = crypto.randomUUID();
-
-    await uploadEncryptedFile(fileId, buffer);
     await loadVault();
-
     const targetFolderId = (activeFolderId !== 'all' && activeFolderId !== 'unclassified') ? activeFolderId : null;
-    const newEntry = {
-      id: fileId,
-      name: file.name,
-      type: file.type,
-      size: file.size,
-      folderId: targetFolderId,
-      tags: [],
-      date: new Date().toLocaleDateString('fr-FR')
-    };
+    const dateStr = new Date().toLocaleDateString('fr-FR');
+    const addedEntries = [];
 
-    vaultData.files.unshift(newEntry);
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      status.textContent = files.length > 1
+        ? `Chiffrement (${i + 1}/${files.length}) : ${file.name}...`
+        : `Chiffrement de ${file.name}...`;
+
+      const buffer = await file.arrayBuffer();
+      const fileId = crypto.randomUUID();
+      await uploadEncryptedFile(fileId, buffer);
+
+      const newEntry = {
+        id: fileId,
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        folderId: targetFolderId,
+        tags: [],
+        date: dateStr
+      };
+
+      vaultData.files.unshift(newEntry);
+      addedEntries.push(newEntry);
+    }
+
+    status.textContent = 'Mise à jour de l\'index chiffré...';
     await saveVault();
     renderTagsBar();
     renderFiles();
     status.textContent = '';
     e.target.value = '';
 
-    openEditFileModal(newEntry, true);
+    openEditFileModal(addedEntries, true);
   } catch (err) {
     status.textContent = 'Erreur : ' + err.message;
   }

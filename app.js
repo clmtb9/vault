@@ -72,29 +72,34 @@ async function s3Download(fileKey) {
 document.getElementById('btn-unlock').onclick = async () => {
   const status = document.getElementById('login-status');
   try {
-    status.textContent = 'Vérification biométrique en cours...';
+    status.textContent = '1/5 Demande de défi...';
     const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
 
+    status.textContent = '2/5 Attente empreinte + PRF...';
     options.extensions = { prf: { eval: { first: new TextEncoder().encode('coffre-master-wrap') } } };
     const credential = await startAuthentication(options);
     const prfResult = credential.clientExtensionResults?.prf?.results?.first;
     if (!prfResult) throw new Error('Votre navigateur/appareil ne supporte pas WebAuthn PRF.');
 
+    status.textContent = '3/5 Vérification signature serveur...';
     const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential });
     sessionToken = authRes.sessionToken;
 
+    status.textContent = '4/5 Téléchargement de votre Clé Maître...';
     const wrappingKey = await deriveWrappingKey(prfResult);
     const wrappedMasterBuf = await s3Download(`keys/${credential.id}.enc`);
     if (!wrappedMasterBuf) throw new Error('Clé Maître introuvable pour cet appareil. Passez par "Initialiser".');
 
+    status.textContent = '5/5 Déchiffrement du coffre...';
     const rawMasterKey = await decryptData(wrappingKey, wrappedMasterBuf);
     masterKey = await crypto.subtle.importKey('raw', rawMasterKey, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 
     await loadVault();
+    status.textContent = '';
     document.getElementById('login-view').classList.add('hidden');
     document.getElementById('vault-view').classList.remove('hidden');
   } catch (e) {
-    status.textContent = 'Erreur : ' + e.message;
+    status.textContent += ' -> ÉCHEC : ' + e.message;
   }
 };
 
@@ -218,23 +223,4 @@ document.getElementById('btn-bind-master').onclick = async () => {
   const status = document.getElementById('setup-status');
   try {
     const masterB64 = document.getElementById('master-key-input').value.trim();
-    if (!masterB64) throw new Error('Renseignez la Clé Maître.');
-    const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
-    options.extensions = { prf: { eval: { first: new TextEncoder().encode('coffre-master-wrap') } } };
-    const credential = await startAuthentication(options);
-    const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential });
-    sessionToken = authRes.sessionToken;
-
-    const wrappingKey = await deriveWrappingKey(credential.clientExtensionResults.prf.results.first);
-    const wrappedMaster = await encryptData(wrappingKey, b64ToBuf(masterB64));
-    await s3Upload(`keys/${credential.id}.enc`, wrappedMaster);
-    status.textContent = 'Appareil lié avec succès ! Vous pouvez revenir et déverrouiller.';
-  } catch (e) {
-    status.textContent = 'Erreur : ' + e.message;
-  }
-};
-
-document.getElementById('btn-share-key').onclick = async () => {
-  const raw = await crypto.subtle.exportKey('raw', masterKey);
-  prompt('Copiez cette Clé Maître et transmettez-la de manière sécurisée au 2e utilisateur :', bufToB64(raw));
-};
+    if (!masterB64)

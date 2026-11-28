@@ -32,6 +32,38 @@ async function getPdfJs() {
   return pdfJsLib;
 }
 
+function openFileViewer(fileMeta, mime, decBuffer) {
+  const modal = document.getElementById('file-viewer-modal');
+  const title = document.getElementById('file-viewer-title');
+  const content = document.getElementById('file-viewer-content');
+  if (!modal || !title || !content || !currentPreviewUrl) return;
+
+  title.textContent = fileMeta.name;
+  content.replaceChildren();
+
+  if (mime === 'application/pdf') {
+    const frame = document.createElement('iframe');
+    frame.src = currentPreviewUrl;
+    frame.title = fileMeta.name;
+    content.appendChild(frame);
+  } else if (mime.startsWith('image/')) {
+    const image = document.createElement('img');
+    image.src = currentPreviewUrl;
+    image.alt = fileMeta.name;
+    content.appendChild(image);
+  } else if (mime.startsWith('text/')) {
+    const text = document.createElement('pre');
+    text.textContent = new TextDecoder().decode(decBuffer);
+    content.appendChild(text);
+  } else {
+    const message = document.createElement('p');
+    message.textContent = 'Ce format ne peut pas être visualisé dans l’application.';
+    content.appendChild(message);
+  }
+
+  modal.classList.remove('hidden');
+}
+
 const normalizeStr = (str) =>
   (str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -349,7 +381,6 @@ async function openDocumentModal(fileMeta) {
     const decBuffer = await downloadDecryptedFile(fileMeta.id);
     const mime = inferMimeType(fileMeta);
     const blob = new Blob([decBuffer], { type: mime });
-    const fileObj = new File([blob], fileMeta.name, { type: mime, lastModified: Date.now() });
 
     if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
     currentPreviewUrl = URL.createObjectURL(blob);
@@ -388,10 +419,22 @@ async function openDocumentModal(fileMeta) {
         previewBox.appendChild(img);
       } else if (mime.startsWith('text/')) {
         const text = new TextDecoder().decode(decBuffer).slice(0, 1200);
-        previewBox.innerHTML = `<div class="preview-text">${text.replace(/</g, '<')}</div>`;
+        previewBox.innerHTML = '';
+        const previewText = document.createElement('div');
+        previewText.className = 'preview-text';
+        previewText.textContent = text;
+        previewBox.appendChild(previewText);
       } else {
         previewBox.innerHTML = `<span style="font-size:36px;">${getFileIcon(mime)}</span>`;
       }
+      previewBox.setAttribute('aria-label', `Ouvrir l’aperçu complet de ${fileMeta.name}`);
+      previewBox.onclick = () => openFileViewer(fileMeta, mime, decBuffer);
+      previewBox.onkeydown = (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openFileViewer(fileMeta, mime, decBuffer);
+        }
+      };
     }
 
     const folderName = vaultData.folders.find(fld => fld.id === fileMeta.folderId)?.name || 'Non classé';
@@ -411,21 +454,6 @@ async function openDocumentModal(fileMeta) {
         <div class="details-label">Ajouté le</div>
         <div class="details-value">${fileMeta.date}</div>
       `;
-    }
-
-    const btnOpenApp = document.getElementById('btn-action-open-app');
-    if (btnOpenApp) {
-      btnOpenApp.onclick = async () => {
-        if (navigator.canShare && navigator.canShare({ files: [fileObj] })) {
-          try {
-            await navigator.share({ files: [fileObj], title: fileMeta.name });
-            return;
-          } catch (err) {
-            if (err.name === 'AbortError') return;
-          }
-        }
-        window.open(currentPreviewUrl, '_blank');
-      };
     }
 
     const btnDownload = document.getElementById('btn-action-download');
@@ -448,10 +476,20 @@ async function openDocumentModal(fileMeta) {
   }
 }
 
+function closeFileViewer() {
+  document.getElementById('file-viewer-modal')?.classList.add('hidden');
+  document.getElementById('file-viewer-content')?.replaceChildren();
+}
+
 function closeOpenModal() {
+  closeFileViewer();
   document.getElementById('open-modal')?.classList.add('hidden');
   const previewBox = document.getElementById('preview-container');
-  if (previewBox) previewBox.innerHTML = '';
+  if (previewBox) {
+    previewBox.innerHTML = '';
+    previewBox.onclick = null;
+    previewBox.onkeydown = null;
+  }
   if (currentPreviewUrl) {
     URL.revokeObjectURL(currentPreviewUrl);
     currentPreviewUrl = null;
@@ -459,6 +497,7 @@ function closeOpenModal() {
 }
 
 document.getElementById('btn-close-open-modal')?.addEventListener('click', closeOpenModal);
+document.getElementById('btn-close-file-viewer')?.addEventListener('click', closeFileViewer);
 
 // --- MODALE ÉDITION : NOM, DOSSIER ET TAGS ---
 function openEditFileModal(fileMeta, isNewUpload = false) {

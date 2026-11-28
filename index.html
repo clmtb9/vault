@@ -203,8 +203,9 @@
       width: 100%; min-height: 140px; max-height: 44vh; border-radius: 10px;
       border: 1px solid var(--border); background: var(--bg);
       display: flex; align-items: center; justify-content: center;
-      overflow: hidden; position: relative; margin-bottom: 12px;
+      overflow: hidden; position: relative; margin-bottom: 12px; cursor: pointer;
     }
+    .preview-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .preview-box img, .preview-box canvas {
       max-width: 100%; max-height: 44vh; object-fit: contain; display: block;
     }
@@ -215,6 +216,24 @@
     .preview-badge {
       position: absolute; bottom: 8px; right: 8px; background: rgba(0,0,0,0.65);
       color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    }
+    .file-viewer-backdrop {
+      position: fixed; inset: 0; z-index: 200; background: var(--bg);
+    }
+    .file-viewer { height: 100%; display: flex; flex-direction: column; }
+    .file-viewer-header {
+      margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .file-viewer-content {
+      flex: 1; min-height: 0; overflow: auto; padding: 12px;
+      display: flex; justify-content: center; background: var(--bg);
+    }
+    .file-viewer-content iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+    .file-viewer-content img { max-width: 100%; max-height: 100%; object-fit: contain; align-self: center; }
+    .file-viewer-content pre {
+      width: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+      font-family: monospace; font-size: 13px; color: var(--text);
     }
 
     .details-grid {
@@ -313,7 +332,7 @@
 
   </div>
 
-  <!-- MODALE 1 : APERÇU PAGE 1 + DÉTAILS + OUVERTURE APPLICATION EXTERNE -->
+  <!-- MODALE 1 : APERÇU + DÉTAILS -->
   <div id="open-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
@@ -322,16 +341,25 @@
       </div>
 
       <!-- Zone d'aperçu Page 1 -->
-      <div id="preview-container" class="preview-box"></div>
+      <div id="preview-container" class="preview-box" role="button" tabindex="0" aria-label="Ouvrir l’aperçu complet"></div>
 
       <!-- Fiche détails du document -->
       <div id="file-details-grid" class="details-grid"></div>
 
-      <!-- Actions d'ouverture -->
+      <!-- Actions -->
       <div class="modal-actions">
-        <button id="btn-action-open-app" class="primary full-width">📲 Ouvrir avec (Drive PDF, lecteur...)</button>
         <button id="btn-action-download" class="full-width">⬇️ Télécharger et ouvrir</button>
       </div>
+    </div>
+  </div>
+
+  <div id="file-viewer-modal" class="file-viewer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="file-viewer-title">
+    <div class="file-viewer">
+      <div class="modal-header file-viewer-header">
+        <h2 id="file-viewer-title" style="margin:0; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Document</h2>
+        <button id="btn-close-file-viewer" class="icon-btn" aria-label="Fermer la visualisation">✕</button>
+      </div>
+      <div id="file-viewer-content" class="file-viewer-content"></div>
     </div>
   </div>
 

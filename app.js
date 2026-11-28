@@ -14,7 +14,7 @@ import {
 } from './vault-core.js';
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/vault/sw.js').catch(() => {});
+  navigator.serviceWorker.register('/vault/sw.js').then(reg => reg.update()).catch(() => {});
 }
 
 let vaultData = { folders: [], files: [] };
@@ -24,7 +24,6 @@ let searchQuery = '';
 let currentPreviewUrl = null;
 let pdfJsLib = null;
 
-// Chargement à la demande de PDF.js pour dessiner la 1re page sur Android/iOS
 async function getPdfJs() {
   if (!pdfJsLib) {
     pdfJsLib = await import('https://esm.sh/pdfjs-dist@4.4.168/build/pdf.min.mjs');
@@ -94,8 +93,8 @@ document.getElementById('btn-unlock').onclick = async () => {
     status.textContent = 'Chargement du coffre...';
     await loadVault();
     status.textContent = '';
-    document.getElementById('login-view').classList.add('hidden');
-    document.getElementById('vault-view').classList.remove('hidden');
+    document.getElementById('login-view')?.classList.add('hidden');
+    document.getElementById('vault-view')?.classList.remove('hidden');
   } catch (e) {
     status.textContent = 'Erreur : ' + e.message;
   }
@@ -107,11 +106,13 @@ function lockNow() {
   activeFolderId = 'all';
   activeTag = null;
   searchQuery = '';
-  document.getElementById('search-input').value = '';
-  document.getElementById('file-list').innerHTML = '';
+  const searchInput = document.getElementById('search-input');
+  if (searchInput) searchInput.value = '';
+  const fileList = document.getElementById('file-list');
+  if (fileList) fileList.innerHTML = '';
   closeOpenModal();
-  document.getElementById('vault-view').classList.add('hidden');
-  document.getElementById('login-view').classList.remove('hidden');
+  document.getElementById('vault-view')?.classList.add('hidden');
+  document.getElementById('login-view')?.classList.remove('hidden');
   document.getElementById('login-status').textContent = 'Coffre verrouillé.';
 }
 
@@ -126,6 +127,7 @@ document.getElementById('search-input').oninput = (e) => {
 // --- BARRE DES DOSSIERS ---
 function renderFolders() {
   const bar = document.getElementById('folders-bar');
+  if (!bar) return;
   bar.innerHTML = '';
 
   const addPill = (id, label, editable = false) => {
@@ -217,6 +219,8 @@ async function editOrDeleteFolder(folderId) {
 // --- BARRE DES TAGS ---
 function renderTagsBar() {
   const bar = document.getElementById('tags-bar');
+  if (!bar) return;
+
   const tagMap = new Map();
   vaultData.files.forEach(f => {
     (f.tags || []).forEach(t => {
@@ -258,6 +262,7 @@ function getFileIcon(mime) {
 
 function renderFiles() {
   const list = document.getElementById('file-list');
+  if (!list) return;
   list.innerHTML = '';
 
   const terms = normalizeStr(searchQuery).replace(/#/g, '').split(/\s+/).filter(Boolean);
@@ -280,7 +285,8 @@ function renderFiles() {
     return true;
   });
 
-  document.getElementById('file-count').textContent = filtered.length;
+  const countEl = document.getElementById('file-count');
+  if (countEl) countEl.textContent = filtered.length;
 
   if (filtered.length === 0) {
     list.innerHTML = `<div class="empty-state">Aucun document trouvé.</div>`;
@@ -348,145 +354,161 @@ async function openDocumentModal(fileMeta) {
     if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
     currentPreviewUrl = URL.createObjectURL(blob);
 
-    // 1. Titre
-    document.getElementById('open-modal-title').textContent = fileMeta.name;
+    const titleEl = document.getElementById('open-modal-title');
+    if (titleEl) titleEl.textContent = fileMeta.name;
 
-    // 2. Rendu de l'aperçu de la première page
     const previewBox = document.getElementById('preview-container');
-    previewBox.innerHTML = '<span style="font-size:13px; color:var(--text-muted);">Génération de l\'aperçu...</span>';
+    if (previewBox) {
+      previewBox.innerHTML = '<span style="font-size:13px; color:var(--text-muted);">Génération de l\'aperçu...</span>';
 
-    if (mime === 'application/pdf') {
-      try {
-        const pdfjs = await getPdfJs();
-        const pdf = await pdfjs.getDocument({ data: new Uint8Array(decBuffer.slice(0)) }).promise;
-        const page = await pdf.getPage(1);
-        const viewport = page.getViewport({ scale: 1.4 });
-        const canvas = document.createElement('canvas');
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      if (mime === 'application/pdf') {
+        try {
+          const pdfjs = await getPdfJs();
+          const pdf = await pdfjs.getDocument({ data: new Uint8Array(decBuffer.slice(0)) }).promise;
+          const page = await pdf.getPage(1);
+          const viewport = page.getViewport({ scale: 1.4 });
+          const canvas = document.createElement('canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
 
+          previewBox.innerHTML = '';
+          previewBox.appendChild(canvas);
+          const badge = document.createElement('span');
+          badge.className = 'preview-badge';
+          badge.textContent = `Page 1 / ${pdf.numPages}`;
+          previewBox.appendChild(badge);
+        } catch (_) {
+          previewBox.innerHTML = '<span style="font-size:13px; color:var(--text-muted);">📄 Aperçu PDF indisponible</span>';
+        }
+      } else if (mime.startsWith('image/')) {
         previewBox.innerHTML = '';
-        previewBox.appendChild(canvas);
-        const badge = document.createElement('span');
-        badge.className = 'preview-badge';
-        badge.textContent = `Page 1 / ${pdf.numPages}`;
-        previewBox.appendChild(badge);
-      } catch (_) {
-        previewBox.innerHTML = '<span style="font-size:13px; color:var(--text-muted);">📄 Aperçu PDF indisponible</span>';
+        const img = document.createElement('img');
+        img.src = currentPreviewUrl;
+        previewBox.appendChild(img);
+      } else if (mime.startsWith('text/')) {
+        const text = new TextDecoder().decode(decBuffer).slice(0, 1200);
+        previewBox.innerHTML = `<div class="preview-text">${text.replace(/</g, '<')}</div>`;
+      } else {
+        previewBox.innerHTML = `<span style="font-size:36px;">${getFileIcon(mime)}</span>`;
       }
-    } else if (mime.startsWith('image/')) {
-      previewBox.innerHTML = '';
-      const img = document.createElement('img');
-      img.src = currentPreviewUrl;
-      previewBox.appendChild(img);
-    } else if (mime.startsWith('text/')) {
-      const text = new TextDecoder().decode(decBuffer).slice(0, 1200);
-      previewBox.innerHTML = `<div class="preview-text">${text.replace(/</g, '<')}</div>`;
-    } else {
-      previewBox.innerHTML = `<span style="font-size:36px;">${getFileIcon(mime)}</span>`;
     }
 
-    // 3. Fiche détaillée du fichier
     const folderName = vaultData.folders.find(fld => fld.id === fileMeta.folderId)?.name || 'Non classé';
     const tagsDisplay = (fileMeta.tags && fileMeta.tags.length > 0)
       ? fileMeta.tags.map(t => '#' + t).join(', ')
       : 'Aucun tag';
 
-    document.getElementById('file-details-grid').innerHTML = `
-      <div class="details-label">Dossier</div>
-      <div class="details-value">📁 ${folderName}</div>
-      <div class="details-label">Tags</div>
-      <div class="details-value">${tagsDisplay}</div>
-      <div class="details-label">Taille</div>
-      <div class="details-value">${formatFileSize(fileMeta.size)}</div>
-      <div class="details-label">Type</div>
-      <div class="details-value">${mime}</div>
-      <div class="details-label">Ajouté le</div>
-      <div class="details-value">${fileMeta.date}</div>
-    `;
+    const detailsGrid = document.getElementById('file-details-grid');
+    if (detailsGrid) {
+      detailsGrid.innerHTML = `
+        <div class="details-label">Dossier</div>
+        <div class="details-value">📁 ${folderName}</div>
+        <div class="details-label">Tags</div>
+        <div class="details-value">${tagsDisplay}</div>
+        <div class="details-label">Taille</div>
+        <div class="details-value">${formatFileSize(fileMeta.size)}</div>
+        <div class="details-label">Type</div>
+        <div class="details-value">${mime}</div>
+        <div class="details-label">Ajouté le</div>
+        <div class="details-value">${fileMeta.date}</div>
+      `;
+    }
 
-    // 4. Bouton "Ouvrir avec" (Déclenche directement le sélecteur d'applications Android / Lecteur PDF Drive)
     const btnOpenApp = document.getElementById('btn-action-open-app');
-    btnOpenApp.onclick = async () => {
-      if (navigator.canShare && navigator.canShare({ files: [fileObj] })) {
-        try {
-          await navigator.share({ files: [fileObj], title: fileMeta.name });
-          return;
-        } catch (err) {
-          if (err.name === 'AbortError') return; // L'utilisateur a fermé le sélecteur Android
+    if (btnOpenApp) {
+      btnOpenApp.onclick = async () => {
+        if (navigator.canShare && navigator.canShare({ files: [fileObj] })) {
+          try {
+            await navigator.share({ files: [fileObj], title: fileMeta.name });
+            return;
+          } catch (err) {
+            if (err.name === 'AbortError') return;
+          }
         }
-      }
-      // Repli bureau si navigator.share(files) n'est pas supporté par le navigateur PC
-      window.open(currentPreviewUrl, '_blank');
-    };
+        window.open(currentPreviewUrl, '_blank');
+      };
+    }
 
-    // 5. Bouton "Télécharger sur l'appareil"
-    document.getElementById('btn-action-download').onclick = () => {
-      const a = document.createElement('a');
-      a.href = currentPreviewUrl;
-      a.download = fileMeta.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    };
+    const btnDownload = document.getElementById('btn-action-download');
+    if (btnDownload) {
+      btnDownload.onclick = () => {
+        const a = document.createElement('a');
+        a.href = currentPreviewUrl;
+        a.download = fileMeta.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      };
+    }
 
     status.textContent = '';
-    document.getElementById('open-modal').classList.remove('hidden');
+    document.getElementById('open-modal')?.classList.remove('hidden');
   } catch (e) {
     status.textContent = 'Erreur : ' + e.message;
   }
 }
 
 function closeOpenModal() {
-  document.getElementById('open-modal').classList.add('hidden');
-  document.getElementById('preview-container').innerHTML = '';
+  document.getElementById('open-modal')?.classList.add('hidden');
+  const previewBox = document.getElementById('preview-container');
+  if (previewBox) previewBox.innerHTML = '';
   if (currentPreviewUrl) {
     URL.revokeObjectURL(currentPreviewUrl);
     currentPreviewUrl = null;
   }
 }
 
-document.getElementById('btn-close-open-modal').onclick = closeOpenModal;
+document.getElementById('btn-close-open-modal')?.addEventListener('click', closeOpenModal);
 
 // --- MODALE ÉDITION : NOM, DOSSIER ET TAGS ---
 function openEditFileModal(fileMeta, isNewUpload = false) {
-  document.getElementById('edit-modal-heading').textContent = isNewUpload ? 'Classer le nouveau document' : 'Modifier le document';
-  document.getElementById('edit-file-name').value = fileMeta.name;
-  document.getElementById('edit-file-tags').value = (fileMeta.tags || []).join(', ');
+  const heading = document.getElementById('edit-modal-heading');
+  if (heading) heading.textContent = isNewUpload ? 'Classer le nouveau document' : 'Modifier le document';
+
+  const nameInput = document.getElementById('edit-file-name');
+  if (nameInput) nameInput.value = fileMeta.name;
+
+  const tagsInput = document.getElementById('edit-file-tags');
+  if (tagsInput) tagsInput.value = (fileMeta.tags || []).join(', ');
 
   const select = document.getElementById('edit-file-folder');
-  select.innerHTML = '<option value="">Non classé</option>';
-  vaultData.folders.forEach((fld) => {
-    const opt = document.createElement('option');
-    opt.value = fld.id;
-    opt.textContent = fld.name;
-    if (fileMeta.folderId === fld.id) opt.selected = true;
-    select.appendChild(opt);
-  });
+  if (select) {
+    select.innerHTML = '<option value="">Non classé</option>';
+    vaultData.folders.forEach((fld) => {
+      const opt = document.createElement('option');
+      opt.value = fld.id;
+      opt.textContent = fld.name;
+      if (fileMeta.folderId === fld.id) opt.selected = true;
+      select.appendChild(opt);
+    });
+  }
 
-  document.getElementById('btn-save-file-meta').onclick = async () => {
-    const newName = document.getElementById('edit-file-name').value.trim();
-    if (!newName) return;
-    fileMeta.name = newName;
-    fileMeta.folderId = select.value || null;
-    fileMeta.tags = parseTagsInput(document.getElementById('edit-file-tags').value);
+  const saveBtn = document.getElementById('btn-save-file-meta');
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      const newName = nameInput ? nameInput.value.trim() : fileMeta.name;
+      if (!newName) return;
+      fileMeta.name = newName;
+      if (select) fileMeta.folderId = select.value || null;
+      if (tagsInput) fileMeta.tags = parseTagsInput(tagsInput.value);
 
-    document.getElementById('edit-file-modal').classList.add('hidden');
-    const status = document.getElementById('vault-status');
-    status.textContent = 'Enregistrement des informations...';
-    await saveVault();
-    renderTagsBar();
-    renderFiles();
-    status.textContent = '';
-  };
+      document.getElementById('edit-file-modal')?.classList.add('hidden');
+      const status = document.getElementById('vault-status');
+      status.textContent = 'Enregistrement des informations...';
+      await saveVault();
+      renderTagsBar();
+      renderFiles();
+      status.textContent = '';
+    };
+  }
 
-  document.getElementById('edit-file-modal').classList.remove('hidden');
+  document.getElementById('edit-file-modal')?.classList.remove('hidden');
 }
 
-document.getElementById('btn-close-edit-modal').onclick = () => {
-  document.getElementById('edit-file-modal').classList.add('hidden');
-};
+document.getElementById('btn-close-edit-modal')?.addEventListener('click', () => {
+  document.getElementById('edit-file-modal')?.classList.add('hidden');
+});
 
 // --- SUPPRESSION PROTÉGÉE PAR EMPREINTE ---
 async function deleteFileWithBiometrics(fileMeta) {
@@ -508,7 +530,7 @@ async function deleteFileWithBiometrics(fileMeta) {
   }
 }
 
-// --- AJOUT DE FICHIER + OUVERTURE DIRECTE DU CLASSEMENT (DOSSIER / TAGS) ---
+// --- AJOUT DE FICHIER ---
 document.getElementById('btn-add-file').onclick = () => document.getElementById('file-input').click();
 
 document.getElementById('file-input').onchange = async (e) => {
@@ -541,7 +563,6 @@ document.getElementById('file-input').onchange = async (e) => {
     status.textContent = '';
     e.target.value = '';
 
-    // Proposer immédiatement de choisir le dossier et les tags du document ajouté
     openEditFileModal(newEntry, true);
   } catch (err) {
     status.textContent = 'Erreur : ' + err.message;
@@ -550,12 +571,12 @@ document.getElementById('file-input').onchange = async (e) => {
 
 // --- NAVIGATION CONFIGURATION & PARTAGE CLÉ ---
 document.getElementById('btn-show-setup').onclick = () => {
-  document.getElementById('login-view').classList.add('hidden');
-  document.getElementById('setup-view').classList.remove('hidden');
+  document.getElementById('login-view')?.classList.add('hidden');
+  document.getElementById('setup-view')?.classList.remove('hidden');
 };
 document.getElementById('btn-back-login').onclick = () => {
-  document.getElementById('setup-view').classList.add('hidden');
-  document.getElementById('login-view').classList.remove('hidden');
+  document.getElementById('setup-view')?.classList.add('hidden');
+  document.getElementById('login-view')?.classList.remove('hidden');
 };
 
 document.getElementById('btn-register-passkey').onclick = async () => {
@@ -564,7 +585,7 @@ document.getElementById('btn-register-passkey').onclick = async () => {
     status.textContent = 'Création de la clé biométrique...';
     const name = document.getElementById('setup-username').value || 'Appareil';
     const userEntry = await registerPasskey(name);
-    document.getElementById('setup-output').classList.remove('hidden');
+    document.getElementById('setup-output')?.classList.remove('hidden');
     document.getElementById('public-key-json').value = JSON.stringify(userEntry);
     status.textContent = 'Passkey enregistrée ! Copiez le JSON dans Scaleway.';
   } catch (e) {

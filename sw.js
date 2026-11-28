@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vault-clmtb9-v3';
+const CACHE_NAME = 'vault-clmtb9-v4';
 const ASSETS = [
   '/vault/',
   '/vault/index.html',

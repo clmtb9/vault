@@ -1,14 +1,20 @@
-import { startRegistration, startAuthentication } from 'https://esm.sh/@simplewebauthn/browser@10.0.0';
-
 const API_URL = 'https://vaultns4fnm0pvd-vault-auth.functions.fnc.fr-par.scw.cloud';
 const RP_ID = 'clmtb9.github.io';
 
 let sessionToken = null;
 let masterKey = null;
 let vaultIndex = [];
+let webauthnLib = null;
+
+async function getWebAuthn() {
+  if (!webauthnLib) {
+    webauthnLib = await import('https://esm.sh/@simplewebauthn/browser@10.0.0');
+  }
+  return webauthnLib;
+}
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/vault/sw.js');
+  navigator.serviceWorker.register('/vault/sw.js').catch(() => {});
 }
 
 const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -69,9 +75,29 @@ async function s3Download(fileKey) {
   return res.arrayBuffer();
 }
 
+// Navigation immédiate entre les vues
+document.getElementById('btn-show-setup').onclick = () => {
+  document.getElementById('login-view').classList.add('hidden');
+  document.getElementById('setup-view').classList.remove('hidden');
+};
+
+document.getElementById('btn-back-login').onclick = () => {
+  document.getElementById('setup-view').classList.add('hidden');
+  document.getElementById('login-view').classList.remove('hidden');
+};
+
+document.getElementById('btn-gen-master').onclick = async () => {
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  const raw = await crypto.subtle.exportKey('raw', key);
+  document.getElementById('master-key-input').value = bufToB64(raw);
+};
+
 document.getElementById('btn-unlock').onclick = async () => {
   const status = document.getElementById('login-status');
   try {
+    status.textContent = '0/5 Chargement module biométrique...';
+    const { startAuthentication } = await getWebAuthn();
+
     status.textContent = '1/5 Demande de défi...';
     const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
 
@@ -98,6 +124,68 @@ document.getElementById('btn-unlock').onclick = async () => {
     status.textContent = '';
     document.getElementById('login-view').classList.add('hidden');
     document.getElementById('vault-view').classList.remove('hidden');
+  } catch (e) {
+    status.textContent += ' -> ÉCHEC : ' + e.message;
+  }
+};
+
+document.getElementById('btn-register-passkey').onclick = async () => {
+  const status = document.getElementById('setup-status');
+  try {
+    status.textContent = 'Chargement module biométrique...';
+    const { startRegistration } = await getWebAuthn();
+
+    const name = document.getElementById('setup-username').value || 'Clément';
+    const challenge = bufToB64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const reg = await startRegistration({
+      challenge,
+      rp: { name: 'Vault Clmtb9', id: RP_ID },
+      user: { id: bufToB64Url(crypto.getRandomValues(new Uint8Array(16))), name, displayName: name },
+      pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
+      authenticatorSelection: { userVerification: 'required', residentKey: 'required' },
+      extensions: { prf: {} }
+    });
+
+    const { userEntry } = await apiCall({ action: 'reg-verify', challenge, credential: reg });
+    document.getElementById('setup-output').classList.remove('hidden');
+    document.getElementById('public-key-json').value = JSON.stringify(userEntry);
+    status.textContent = 'Passkey enregistrée ! Copiez le JSON ci-dessus dans Scaleway.';
+  } catch (e) {
+    status.textContent = 'Erreur : ' + e.message;
+  }
+};
+
+document.getElementById('btn-bind-master').onclick = async () => {
+  const status = document.getElementById('setup-status');
+  try {
+    const masterB64 = document.getElementById('master-key-input').value.trim();
+    if (!masterB64) throw new Error('Renseignez la Clé Maître.');
+
+    status.textContent = '0/5 Chargement module biométrique...';
+    const { startAuthentication } = await getWebAuthn();
+
+    status.textContent = '1/5 Demande de défi...';
+    const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
+
+    status.textContent = '2/5 Attente empreinte + PRF...';
+    options.extensions = { prf: { eval: { first: new TextEncoder().encode('coffre-master-wrap') } } };
+    const credential = await startAuthentication(options);
+
+    const prfOutput = credential.clientExtensionResults?.prf?.results?.first;
+    if (!prfOutput) throw new Error('Extension PRF absente (navigateur ou clé non compatible PRF).');
+
+    status.textContent = '3/5 Vérification signature serveur...';
+    const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential });
+    sessionToken = authRes.sessionToken;
+
+    status.textContent = '4/5 Chiffrement Clé Maître...';
+    const wrappingKey = await deriveWrappingKey(prfOutput);
+    const wrappedMaster = await encryptData(wrappingKey, b64ToBuf(masterB64));
+
+    status.textContent = '5/5 Envoi vers S3...';
+    await s3Upload(`keys/${credential.id}.enc`, wrappedMaster);
+
+    status.textContent = 'Appareil lié avec succès ! Vous pouvez revenir et déverrouiller.';
   } catch (e) {
     status.textContent += ' -> ÉCHEC : ' + e.message;
   }
@@ -181,46 +269,7 @@ function renderFiles() {
   });
 }
 
-document.getElementById('btn-show-setup').onclick = () => {
-  document.getElementById('login-view').classList.add('hidden');
-  document.getElementById('setup-view').classList.remove('hidden');
+document.getElementById('btn-share-key').onclick = async () => {
+  const raw = await crypto.subtle.exportKey('raw', masterKey);
+  prompt('Copiez cette Clé Maître et transmettez-la de manière sécurisée au 2e utilisateur :', bufToB64(raw));
 };
-document.getElementById('btn-back-login').onclick = () => {
-  document.getElementById('setup-view').classList.add('hidden');
-  document.getElementById('login-view').classList.remove('hidden');
-};
-
-document.getElementById('btn-register-passkey').onclick = async () => {
-  const status = document.getElementById('setup-status');
-  try {
-    const name = document.getElementById('setup-username').value || 'Clément';
-    const challenge = bufToB64Url(crypto.getRandomValues(new Uint8Array(32)));
-    const reg = await startRegistration({
-      challenge,
-      rp: { name: 'Vault Clmtb9', id: RP_ID },
-      user: { id: bufToB64Url(crypto.getRandomValues(new Uint8Array(16))), name, displayName: name },
-      pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
-      authenticatorSelection: { userVerification: 'required', residentKey: 'required' },
-      extensions: { prf: {} }
-    });
-
-    const { userEntry } = await apiCall({ action: 'reg-verify', challenge, credential: reg });
-    document.getElementById('setup-output').classList.remove('hidden');
-    document.getElementById('public-key-json').value = JSON.stringify(userEntry);
-    status.textContent = 'Passkey enregistrée ! Copiez le JSON ci-dessus dans Scaleway.';
-  } catch (e) {
-    status.textContent = 'Erreur : ' + e.message;
-  }
-};
-
-document.getElementById('btn-gen-master').onclick = async () => {
-  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
-  const raw = await crypto.subtle.exportKey('raw', key);
-  document.getElementById('master-key-input').value = bufToB64(raw);
-};
-
-document.getElementById('btn-bind-master').onclick = async () => {
-  const status = document.getElementById('setup-status');
-  try {
-    const masterB64 = document.getElementById('master-key-input').value.trim();
-    if (!masterB64)

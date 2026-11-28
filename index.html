@@ -17,6 +17,8 @@
       --text-muted: #787774;
       --accent: #0071e3;
       --accent-hover: #0062c4;
+      --tag-bg: #eef4fb;
+      --tag-text: #0062c4;
       --danger: #e03e3e;
       --danger-bg: rgba(224, 62, 62, 0.08);
       --shadow: 0 1px 3px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.03);
@@ -33,6 +35,8 @@
         --text-muted: #9b9a97;
         --accent: #2997ff;
         --accent-hover: #47a6ff;
+        --tag-bg: rgba(41, 151, 255, 0.14);
+        --tag-text: #5eb1ff;
         --danger: #ff5c5c;
         --danger-bg: rgba(255, 92, 92, 0.12);
         --shadow: 0 4px 16px rgba(0,0,0,0.3);
@@ -52,7 +56,6 @@
     .container { max-width: 720px; margin: 0 auto; padding: 20px 16px 80px; }
     .hidden { display: none !important; }
 
-    /* Cards & Surfaces */
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -61,12 +64,10 @@
       box-shadow: var(--shadow);
     }
 
-    /* Typography */
     h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 6px; }
     h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 12px; }
     p.subtitle { color: var(--text-muted); font-size: 14px; margin: 0 0 20px; }
 
-    /* Buttons */
     button {
       font-family: inherit;
       font-size: 14px;
@@ -96,7 +97,6 @@
     button.icon-btn { padding: 8px 10px; border-radius: 8px; }
     .full-width { width: 100%; }
 
-    /* Inputs */
     input, select, textarea {
       width: 100%;
       font-family: inherit;
@@ -111,7 +111,6 @@
     }
     input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 
-    /* Login View */
     .login-box { max-width: 400px; margin: 12vh auto 0; text-align: center; }
     .lock-icon {
       width: 52px; height: 52px; margin: 0 auto 16px;
@@ -120,7 +119,6 @@
       font-size: 24px;
     }
 
-    /* Top Header */
     .topbar {
       display: flex; align-items: center; justify-content: space-between;
       padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--border);
@@ -128,8 +126,7 @@
     .topbar-left { display: flex; align-items: center; gap: 10px; }
     .topbar-actions { display: flex; gap: 8px; }
 
-    /* Search & Toolbar */
-    .toolbar { display: flex; gap: 8px; margin-bottom: 14px; }
+    .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
     .search-wrapper { position: relative; flex: 1; }
     .search-wrapper input { padding-left: 34px; background: var(--surface); }
     .search-icon {
@@ -137,25 +134,27 @@
       color: var(--text-muted); font-size: 14px; pointer-events: none;
     }
 
-    /* Folder Pills */
-    .folders-bar {
+    .folders-bar, .tags-bar {
       display: flex; align-items: center; gap: 6px; overflow-x: auto;
-      padding-bottom: 8px; margin-bottom: 16px; scrollbar-width: none;
+      padding-bottom: 6px; margin-bottom: 8px; scrollbar-width: none;
     }
-    .folders-bar::-webkit-scrollbar { display: none; }
+    .folders-bar::-webkit-scrollbar, .tags-bar::-webkit-scrollbar { display: none; }
     .pill {
-      padding: 6px 12px; border-radius: 999px; font-size: 13px; white-space: nowrap;
+      padding: 5px 12px; border-radius: 999px; font-size: 13px; white-space: nowrap;
       border: 1px solid var(--border); background: var(--surface); color: var(--text-muted);
       cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
     }
     .pill.active {
       background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 500;
     }
+    .pill.tag-pill { font-size: 12px; padding: 4px 10px; }
+    .pill.tag-pill.active {
+      background: var(--accent); color: #fff; border-color: var(--accent);
+    }
     .pill-edit { opacity: 0.7; font-size: 11px; padding: 2px 4px; }
     .pill-edit:hover { opacity: 1; }
 
-    /* File List */
-    .file-list { display: flex; flex-direction: column; gap: 8px; }
+    .file-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
     .file-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       padding: 12px 14px; background: var(--surface); border: 1px solid var(--border);
@@ -164,36 +163,67 @@
     .file-row:hover { background: var(--surface-hover); }
     .file-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; cursor: pointer; }
     .file-badge {
-      width: 38px; height: 38px; border-radius: 8px; background: var(--bg);
+      width: 40px; height: 40px; border-radius: 9px; background: var(--bg);
       border: 1px solid var(--border); display: flex; align-items: center; justify-content: center;
-      font-size: 18px; flex-shrink: 0;
+      font-size: 19px; flex-shrink: 0;
     }
     .file-meta { min-width: 0; flex: 1; }
     .file-title {
       font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .file-sub { font-size: 12px; color: var(--text-muted); display: flex; gap: 8px; align-items: center; }
+    .file-sub {
+      font-size: 12px; color: var(--text-muted); display: flex; flex-wrap: wrap;
+      gap: 6px; align-items: center; margin-top: 3px;
+    }
     .tag-folder {
       background: var(--bg); border: 1px solid var(--border); padding: 1px 6px;
-      border-radius: 4px; font-size: 11px;
+      border-radius: 4px; font-size: 11px; color: var(--text);
+    }
+    .tag-chip {
+      background: var(--tag-bg); color: var(--tag-text); padding: 1px 7px;
+      border-radius: 999px; font-size: 11px; font-weight: 500;
     }
     .file-actions { display: flex; gap: 6px; flex-shrink: 0; }
 
-    /* Modal / Action Sheet */
+    /* Modales */
     .modal-backdrop {
-      position: fixed; inset: 0; background: rgba(0,0,0,0.45); backdrop-filter: blur(4px);
+      position: fixed; inset: 0; background: rgba(0,0,0,0.5); backdrop-filter: blur(4px);
       display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 100;
+      overflow-y: auto;
     }
     .modal {
       background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-      width: 100%; max-width: 440px; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.25);
+      width: 100%; max-width: 460px; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.28);
+      max-height: 92vh; overflow-y: auto;
     }
-    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
     .modal-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
-    .preview-frame {
-      width: 100%; max-height: 60vh; border-radius: 8px; border: 1px solid var(--border);
-      object-fit: contain; background: var(--bg); margin-top: 10px;
+
+    .preview-box {
+      width: 100%; min-height: 140px; max-height: 44vh; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--bg);
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden; position: relative; margin-bottom: 12px;
     }
+    .preview-box img, .preview-box canvas {
+      max-width: 100%; max-height: 44vh; object-fit: contain; display: block;
+    }
+    .preview-text {
+      padding: 12px; font-family: monospace; font-size: 12px; white-space: pre-wrap;
+      width: 100%; max-height: 44vh; overflow-y: auto; color: var(--text);
+    }
+    .preview-badge {
+      position: absolute; bottom: 8px; right: 8px; background: rgba(0,0,0,0.65);
+      color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    }
+
+    .details-grid {
+      display: grid; grid-template-columns: 95px 1fr; gap: 6px 10px;
+      font-size: 13px; background: var(--bg); padding: 12px;
+      border-radius: 10px; border: 1px solid var(--border);
+    }
+    .details-label { color: var(--text-muted); }
+    .details-value { font-weight: 500; word-break: break-word; }
 
     .status-text { font-size: 13px; color: var(--text-muted); margin-top: 12px; min-height: 18px; }
     .empty-state {
@@ -227,7 +257,7 @@
       </div>
       <p class="subtitle">1. Créez votre clé biométrique et ajoutez-la sur Scaleway.</p>
       <div style="display:flex; gap:8px; margin-bottom:10px;">
-        <input id="setup-username" type="text" placeholder="Nom de l'appareil (ex: iPhone Clément)" />
+        <input id="setup-username" type="text" placeholder="Nom de l'appareil (ex: Pixel Clément)" />
         <button id="btn-register-passkey" class="primary" style="white-space:nowrap;">Créer clé</button>
       </div>
       <div id="setup-output" class="hidden" style="margin-bottom:16px;">
@@ -262,7 +292,7 @@
       <div class="toolbar">
         <div class="search-wrapper">
           <span class="search-icon">🔍</span>
-          <input id="search-input" type="search" placeholder="Rechercher un document..." autocomplete="off" />
+          <input id="search-input" type="search" placeholder="Nom, dossier ou #tag..." autocomplete="off" />
         </div>
         <button id="btn-add-file" class="primary">+ Ajouter</button>
         <input id="file-input" type="file" class="hidden" />
@@ -271,8 +301,11 @@
       <!-- Barre des dossiers -->
       <div id="folders-bar" class="folders-bar"></div>
 
+      <!-- Barre des tags -->
+      <div id="tags-bar" class="tags-bar hidden"></div>
+
       <!-- Statut opération -->
-      <div id="vault-status" class="status-text" style="margin-top:0; margin-bottom:10px;"></div>
+      <div id="vault-status" class="status-text" style="margin-top:0; margin-bottom:8px;"></div>
 
       <!-- Liste des fichiers -->
       <div id="file-list" class="file-list"></div>
@@ -280,33 +313,44 @@
 
   </div>
 
-  <!-- MODALE : OUVRIR AVEC / APERÇU -->
+  <!-- MODALE 1 : APERÇU PAGE 1 + DÉTAILS + OUVERTURE APPLICATION EXTERNE -->
   <div id="open-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
         <h2 id="open-modal-title" style="margin:0; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Document</h2>
         <button id="btn-close-open-modal" class="icon-btn">✕</button>
       </div>
-      <div id="preview-container"></div>
+
+      <!-- Zone d'aperçu Page 1 -->
+      <div id="preview-container" class="preview-box"></div>
+
+      <!-- Fiche détails du document -->
+      <div id="file-details-grid" class="details-grid"></div>
+
+      <!-- Actions d'ouverture -->
       <div class="modal-actions">
-        <button id="btn-action-share" class="primary full-width">📤 Ouvrir avec une application...</button>
-        <button id="btn-action-tab" class="full-width">🌐 Ouvrir dans le navigateur</button>
-        <button id="btn-action-download" class="full-width">⬇️ Enregistrer sur l'appareil</button>
+        <button id="btn-action-open-app" class="primary full-width">📲 Ouvrir avec (Drive PDF, lecteur...)</button>
+        <button id="btn-action-download" class="full-width">⬇️ Télécharger sur l'appareil</button>
       </div>
     </div>
   </div>
 
-  <!-- MODALE : DÉPLACER / RENOMMER FICHIER -->
+  <!-- MODALE 2 : MODIFIER NOM, DOSSIER ET TAGS -->
   <div id="edit-file-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
-        <h2 style="margin:0;">Modifier le document</h2>
+        <h2 id="edit-modal-heading" style="margin:0;">Modifier le document</h2>
         <button id="btn-close-edit-modal" class="icon-btn">✕</button>
       </div>
       <label style="font-size:12px; color:var(--text-muted);">Nom du fichier</label>
       <input id="edit-file-name" type="text" style="margin: 4px 0 12px;" />
+
       <label style="font-size:12px; color:var(--text-muted);">Dossier</label>
-      <select id="edit-file-folder" style="margin: 4px 0 16px;"></select>
+      <select id="edit-file-folder" style="margin: 4px 0 12px;"></select>
+
+      <label style="font-size:12px; color:var(--text-muted);">Tags (séparés par des virgules)</label>
+      <input id="edit-file-tags" type="text" placeholder="ex: impots, 2026, urgent" style="margin: 4px 0 16px;" />
+
       <button id="btn-save-file-meta" class="primary full-width">Enregistrer</button>
     </div>
   </div>

@@ -131,7 +131,6 @@ export async function registerPasskey(username) {
     user: { id: bufToB64Url(crypto.getRandomValues(new Uint8Array(16))), name: username, displayName: username },
     pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
     authenticatorSelection: {
-      authenticatorAttachment: 'platform',
       userVerification: 'required',
       residentKey: 'required'
     },

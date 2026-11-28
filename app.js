@@ -26,6 +26,82 @@ let activeTag = null;
 let searchQuery = '';
 let currentPreviewUrl = null;
 let pdfJsLib = null;
+let pcDownloadsDirHandle = null;
+
+const IDB_NAME = 'vault_pc_prefs';
+const IDB_STORE = 'handles';
+
+function openPrefsDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function getSavedDownloadsHandle() {
+  if (pcDownloadsDirHandle) return pcDownloadsDirHandle;
+  try {
+    const db = await openPrefsDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get('downloadsDir');
+      req.onsuccess = () => {
+        pcDownloadsDirHandle = req.result || null;
+        resolve(pcDownloadsDirHandle);
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+async function saveDownloadsHandle(handle) {
+  pcDownloadsDirHandle = handle;
+  try {
+    const db = await openPrefsDb();
+    await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(handle, 'downloadsDir');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch (_) {}
+}
+
+async function directSaveToPcDownloads(fileName, blob) {
+  if (!('showDirectoryPicker' in window) || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    return false;
+  }
+  try {
+    let dirHandle = await getSavedDownloadsHandle();
+    if (dirHandle) {
+      let perm = await dirHandle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') {
+        perm = await dirHandle.requestPermission({ mode: 'readwrite' });
+      }
+      if (perm !== 'granted') dirHandle = null;
+    }
+    if (!dirHandle) {
+      dirHandle = await window.showDirectoryPicker({
+        id: 'vault-downloads',
+        mode: 'readwrite',
+        startIn: 'downloads'
+      });
+      await saveDownloadsHandle(dirHandle);
+    }
+    const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return true;
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw err;
+    return false;
+  }
+}
 
 // Initialisation de l'écran de connexion selon l'appareil (PC avec PIN vs Mobile)
 function refreshLoginMode() {
@@ -50,6 +126,55 @@ async function getPdfJs() {
     pdfJsLib.GlobalWorkerOptions.workerSrc = 'https://esm.sh/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
   }
   return pdfJsLib;
+}
+
+async function openFileViewer(fileMeta, mime, decBuffer) {
+  const modal = document.getElementById('file-viewer-modal');
+  const title = document.getElementById('file-viewer-title');
+  const content = document.getElementById('file-viewer-content');
+  if (!modal || !title || !content || !currentPreviewUrl) return;
+
+  title.textContent = fileMeta.name;
+  content.replaceChildren();
+  modal.classList.remove('hidden');
+
+  if (mime === 'application/pdf') {
+    const pagesWrap = document.createElement('div');
+    pagesWrap.className = 'file-viewer-pages';
+    content.appendChild(pagesWrap);
+    try {
+      const pdfjs = await getPdfJs();
+      const pdf = await pdfjs.getDocument({ data: new Uint8Array(decBuffer.slice(0)) }).promise;
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const viewport = page.getViewport({ scale: 1.8 });
+        const canvas = document.createElement('canvas');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        pagesWrap.appendChild(canvas);
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      }
+    } catch (_) {
+      content.replaceChildren();
+      const frame = document.createElement('iframe');
+      frame.src = currentPreviewUrl;
+      frame.title = fileMeta.name;
+      content.appendChild(frame);
+    }
+  } else if (mime.startsWith('image/')) {
+    const image = document.createElement('img');
+    image.src = currentPreviewUrl;
+    image.alt = fileMeta.name;
+    content.appendChild(image);
+  } else if (mime.startsWith('text/')) {
+    const text = document.createElement('pre');
+    text.textContent = new TextDecoder().decode(decBuffer);
+    content.appendChild(text);
+  } else {
+    const message = document.createElement('p');
+    message.textContent = 'Ce format ne peut pas être visualisé dans l’application.';
+    content.appendChild(message);
+  }
 }
 
 const normalizeStr = (str) =>
@@ -123,7 +248,11 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
 });
 
 // --- DÉVERROUILLAGE PAR EMPREINTE ---
-document.getElementById('btn-unlock').onclick = async () => {
+let isBioUnlockInProgress = false;
+
+async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
+  if (isBioUnlockInProgress) return;
+  isBioUnlockInProgress = true;
   const status = document.getElementById('login-status');
   try {
     await unlockWithBiometrics((msg) => { status.textContent = msg; });
@@ -133,9 +262,25 @@ document.getElementById('btn-unlock').onclick = async () => {
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
   } catch (e) {
-    status.textContent = 'Erreur : ' + e.message;
+    if (silentOnFail) {
+      status.textContent = '';
+    } else {
+      status.textContent = 'Erreur : ' + e.message;
+    }
+  } finally {
+    isBioUnlockInProgress = false;
   }
-};
+}
+
+document.getElementById('btn-unlock').onclick = () => triggerBiometricUnlock({ silentOnFail: false });
+
+// Sur téléphone (et sans code PIN PC configuré), demander immédiatement l'empreinte à l'ouverture
+const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+if (isMobileDevice && !hasLocalPinAccount()) {
+  window.addEventListener('DOMContentLoaded', () => {
+    triggerBiometricUnlock({ silentOnFail: true });
+  });
+}
 
 function lockNow() {
   lockVaultMemory();
@@ -424,10 +569,23 @@ async function openDocumentModal(fileMeta) {
         previewBox.appendChild(img);
       } else if (mime.startsWith('text/')) {
         const text = new TextDecoder().decode(decBuffer).slice(0, 1200);
-        previewBox.innerHTML = `<div class="preview-text">${text.replace(/</g, '&lt;')}</div>`;
+        previewBox.innerHTML = '';
+        const previewText = document.createElement('div');
+        previewText.className = 'preview-text';
+        previewText.textContent = text;
+        previewBox.appendChild(previewText);
       } else {
         previewBox.innerHTML = `<span style="font-size:36px;">${getFileIcon(mime)}</span>`;
       }
+      previewBox.title = 'Cliquer pour agrandir dans l’application';
+      previewBox.setAttribute('aria-label', `Ouvrir l’aperçu complet de ${fileMeta.name}`);
+      previewBox.onclick = () => openFileViewer(fileMeta, mime, decBuffer);
+      previewBox.onkeydown = (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openFileViewer(fileMeta, mime, decBuffer);
+        }
+      };
     }
 
     const folderName = vaultData.folders.find(fld => fld.id === fileMeta.folderId)?.name || 'Non classé';
@@ -468,13 +626,24 @@ async function openDocumentModal(fileMeta) {
 
     const btnDownload = document.getElementById('btn-action-download');
     if (btnDownload) {
-      btnDownload.onclick = () => {
-        const a = document.createElement('a');
-        a.href = currentPreviewUrl;
-        a.download = fileMeta.name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+      btnDownload.onclick = async () => {
+        try {
+          const savedDirectly = await directSaveToPcDownloads(fileMeta.name, blob);
+          if (savedDirectly) {
+            status.textContent = `✅ "${fileMeta.name}" enregistré dans Téléchargements.`;
+            closeOpenModal();
+            return;
+          }
+          const a = document.createElement('a');
+          a.href = currentPreviewUrl;
+          a.download = fileMeta.name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          status.textContent = 'Erreur téléchargement : ' + err.message;
+        }
       };
     }
 
@@ -485,10 +654,20 @@ async function openDocumentModal(fileMeta) {
   }
 }
 
+function closeFileViewer() {
+  document.getElementById('file-viewer-modal')?.classList.add('hidden');
+  document.getElementById('file-viewer-content')?.replaceChildren();
+}
+
 function closeOpenModal() {
+  closeFileViewer();
   document.getElementById('open-modal')?.classList.add('hidden');
   const previewBox = document.getElementById('preview-container');
-  if (previewBox) previewBox.innerHTML = '';
+  if (previewBox) {
+    previewBox.innerHTML = '';
+    previewBox.onclick = null;
+    previewBox.onkeydown = null;
+  }
   if (currentPreviewUrl) {
     URL.revokeObjectURL(currentPreviewUrl);
     currentPreviewUrl = null;
@@ -496,6 +675,7 @@ function closeOpenModal() {
 }
 
 document.getElementById('btn-close-open-modal')?.addEventListener('click', closeOpenModal);
+document.getElementById('btn-close-file-viewer')?.addEventListener('click', closeFileViewer);
 
 // --- MODALE ÉDITION ---
 function openEditFileModal(fileMeta, isNewUpload = false) {

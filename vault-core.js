@@ -1,5 +1,6 @@
 export const API_URL = 'https://vaultns4fnm0pvd-vault-auth.functions.fnc.fr-par.scw.cloud';
 export const RP_ID = 'clmtb9.github.io';
+const LOCAL_VAULT_STORAGE_KEY = 'vault_local_pc_cred_v1';
 
 let sessionToken = null;
 let masterKey = null;
@@ -15,6 +16,14 @@ export async function getWebAuthn() {
 export const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 export const bufToB64Url = (buf) => bufToB64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 export const b64ToBuf = (b64) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+export const b64UrlToBuf = (b64url) => {
+  const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64url.length / 4) * 4, '=');
+  return b64ToBuf(b64);
+};
+
+export function hasLocalPinAccount() {
+  return Boolean(localStorage.getItem(LOCAL_VAULT_STORAGE_KEY));
+}
 
 export function isUnlocked() {
   return Boolean(sessionToken && masterKey);
@@ -29,6 +38,23 @@ async function deriveWrappingKey(prfOutput) {
   const keyMaterial = await crypto.subtle.importKey('raw', prfOutput, 'HKDF', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode('coffre-prf-salt'), info: new Uint8Array() },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function derivePinKey(pin, saltBuf) {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(pin),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: saltBuf, iterations: 310000, hash: 'SHA-256' },
     keyMaterial,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -85,7 +111,167 @@ export async function s3Delete(fileKey) {
   if (!res.ok) throw new Error('Échec suppression S3');
 }
 
-// Déverrouillage complet du coffre
+// Encodage CBOR minimal pour la clé publique COSE P-256 (-7) attendue par @simplewebauthn/server
+function encodeCoseP256PublicKey(xBytes, yBytes) {
+  const header = new Uint8Array([
+    0xa5,                   // map(5)
+    0x01, 0x02,             // 1 (kty): 2 (EC2)
+    0x03, 0x26,             // 3 (alg): -7 (ES256)
+    0x20, 0x01,             // -1 (crv): 1 (P-256)
+    0x21, 0x58, 0x20        // -2 (x): bytes(32)
+  ]);
+  const yPrefix = new Uint8Array([0x22, 0x58, 0x20]); // -3 (y): bytes(32)
+  const cose = new Uint8Array(header.length + 32 + yPrefix.length + 32);
+  cose.set(header, 0);
+  cose.set(xBytes, header.length);
+  cose.set(yPrefix, header.length + 32);
+  cose.set(yBytes, header.length + 32 + yPrefix.length);
+  return cose;
+}
+
+// Configuration initiale d'un accès PC par code PIN / mot de passe local
+export async function setupLocalPinAccess(pin, masterB64) {
+  if (!pin || pin.length < 4) throw new Error('Le code PIN / mot de passe doit contenir au moins 4 caractères.');
+  if (!masterB64) throw new Error('Renseignez la Clé Maître.');
+
+  const keyPair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
+  const pkcs8 = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+
+  const xBytes = b64UrlToBuf(jwk.x);
+  const yBytes = b64UrlToBuf(jwk.y);
+  const cosePublicKey = encodeCoseP256PublicKey(xBytes, yBytes);
+  const credId = bufToB64Url(crypto.getRandomValues(new Uint8Array(24)));
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const pinKey = await derivePinKey(pin, salt);
+
+  const secretPayload = new TextEncoder().encode(JSON.stringify({
+    pkcs8B64: bufToB64(pkcs8),
+    masterB64: masterB64.trim()
+  }));
+  const encryptedPayload = await encryptData(pinKey, secretPayload);
+
+  localStorage.setItem(LOCAL_VAULT_STORAGE_KEY, JSON.stringify({
+    id: credId,
+    saltB64: bufToB64(salt),
+    dataB64: bufToB64(encryptedPayload)
+  }));
+
+  return {
+    id: credId,
+    publicKey: bufToB64(cosePublicKey),
+    counter: 0
+  };
+}
+
+// Déverrouillage via le code PIN / mot de passe local du PC
+export async function unlockWithLocalPin(pin, onProgress) {
+  const rawStore = localStorage.getItem(LOCAL_VAULT_STORAGE_KEY);
+  if (!rawStore) throw new Error('Aucun code PIN configuré sur ce PC. Passez par "Initialiser".');
+
+  const stored = JSON.parse(rawStore);
+  onProgress('1/3 Vérification du code PIN...');
+
+  let secrets;
+  try {
+    const pinKey = await derivePinKey(pin, b64ToBuf(stored.saltB64));
+    const decBuf = await decryptData(pinKey, b64ToBuf(stored.dataB64));
+    secrets = JSON.parse(new TextDecoder().decode(decBuf));
+  } catch (_) {
+    throw new Error('Code PIN ou mot de passe incorrect.');
+  }
+
+  onProgress('2/3 Authentification auprès du serveur...');
+  const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
+
+  const rpIdHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(RP_ID)));
+  const flags = new Uint8Array([0x05]); // UP (0x01) + UV (0x04)
+  const signCount = new Uint8Array(4);
+  const authData = new Uint8Array(37);
+  authData.set(rpIdHash, 0);
+  authData.set(flags, 32);
+  authData.set(signCount, 33);
+
+  const clientDataJSON = new TextEncoder().encode(JSON.stringify({
+    type: 'webauthn.get',
+    challenge: options.challenge,
+    origin: `https://${RP_ID}`,
+    crossOrigin: false
+  }));
+  const clientDataHash = new Uint8Array(await crypto.subtle.digest('SHA-256', clientDataJSON));
+
+  const signedBytes = new Uint8Array(authData.length + clientDataHash.length);
+  signedBytes.set(authData, 0);
+  signedBytes.set(clientDataHash, authData.length);
+
+  const privateKey = await crypto.subtle.importKey(
+    'pkcs8',
+    b64ToBuf(secrets.pkcs8B64),
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign']
+  );
+
+  // WebCrypto produit r||s (64 octets), WebAuthn attend du DER ASN.1
+  const rawSig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, signedBytes));
+  const derSig = rawEcdsaToDer(rawSig);
+
+  const credential = {
+    id: stored.id,
+    rawId: stored.id,
+    type: 'public-key',
+    response: {
+      authenticatorData: bufToB64Url(authData),
+      clientDataJSON: bufToB64Url(clientDataJSON),
+      signature: bufToB64Url(derSig),
+      userHandle: ''
+    },
+    clientExtensionResults: {}
+  };
+
+  const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential });
+  sessionToken = authRes.sessionToken;
+
+  onProgress('3/3 Chargement de la Clé Maître...');
+  masterKey = await crypto.subtle.importKey(
+    'raw',
+    b64ToBuf(secrets.masterB64),
+    { name: 'AES-GCM', length: 256 },
+    true,
+    ['encrypt', 'decrypt']
+  );
+}
+
+function rawEcdsaToDer(raw) {
+  const encodeInt = (bytes) => {
+    let i = 0;
+    while (i < bytes.length - 1 && bytes[i] === 0) i++;
+    const trimmed = bytes.slice(i);
+    if (trimmed[0] & 0x80) {
+      const out = new Uint8Array(trimmed.length + 1);
+      out[0] = 0x00;
+      out.set(trimmed, 1);
+      return out;
+    }
+    return trimmed;
+  };
+  const r = encodeInt(raw.slice(0, 32));
+  const s = encodeInt(raw.slice(32, 64));
+  const totalLen = 2 + r.length + 2 + s.length;
+  const der = new Uint8Array(2 + totalLen);
+  der[0] = 0x30;
+  der[1] = totalLen;
+  der[2] = 0x02;
+  der[3] = r.length;
+  der.set(r, 4);
+  der[4 + r.length] = 0x02;
+  der[5 + r.length] = s.length;
+  der.set(s, 6 + r.length);
+  return der;
+}
+
+// Déverrouillage biométrique (Smartphone)
 export async function unlockWithBiometrics(onProgress) {
   onProgress('1/5 Demande de défi...');
   const { startAuthentication } = await getWebAuthn();
@@ -111,8 +297,14 @@ export async function unlockWithBiometrics(onProgress) {
   masterKey = await crypto.subtle.importKey('raw', rawMasterKey, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 }
 
-// Vérification biométrique ponctuelle (pour suppression sensible)
-export async function verifyBiometricAction() {
+// Vérification sensible (biométrie sur mobile OU confirmation PIN sur PC)
+export async function verifySensitiveAction() {
+  if (hasLocalPinAccount()) {
+    const pin = prompt('Confirmez votre code PIN / mot de passe PC pour supprimer :');
+    if (!pin) throw new Error('Confirmation annulée.');
+    await unlockWithLocalPin(pin, () => {});
+    return;
+  }
   const { startAuthentication } = await getWebAuthn();
   const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
   const credential = await startAuthentication(options);
@@ -121,7 +313,7 @@ export async function verifyBiometricAction() {
   sessionToken = authRes.sessionToken;
 }
 
-// Enrôlement nouvel appareil
+// Enrôlement biométrique (Smartphone)
 export async function registerPasskey(username) {
   const { startRegistration } = await getWebAuthn();
   const challenge = bufToB64Url(crypto.getRandomValues(new Uint8Array(32)));
@@ -130,17 +322,14 @@ export async function registerPasskey(username) {
     rp: { name: 'Vault Clmtb9', id: RP_ID },
     user: { id: bufToB64Url(crypto.getRandomValues(new Uint8Array(16))), name: username, displayName: username },
     pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
-    authenticatorSelection: {
-      userVerification: 'required',
-      residentKey: 'preferred'
-    },
+    authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' },
     extensions: { prf: {} }
   });
   const { userEntry } = await apiCall({ action: 'reg-verify', challenge, credential: reg });
   return userEntry;
 }
 
-// Liaison Clé Maître
+// Liaison Clé Maître biométrique (Smartphone)
 export async function bindMasterKey(masterB64, onProgress) {
   onProgress('1/5 Demande de défi...');
   const { startAuthentication } = await getWebAuthn();
@@ -164,7 +353,6 @@ export async function bindMasterKey(masterB64, onProgress) {
   await s3Upload(`keys/${credential.id}.enc`, wrappedMaster);
 }
 
-// Opérations haut niveau sur le coffre
 export async function readEncryptedJson(keyName, fallback) {
   const enc = await s3Download(keyName);
   if (!enc) return fallback;

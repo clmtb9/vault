@@ -111,7 +111,7 @@
     }
     input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 
-    .login-box { max-width: 400px; margin: 12vh auto 0; text-align: center; }
+    .login-box { max-width: 400px; margin: 10vh auto 0; text-align: center; }
     .lock-icon {
       width: 52px; height: 52px; margin: 0 auto 16px;
       background: var(--surface-hover); border: 1px solid var(--border);
@@ -185,7 +185,6 @@
     }
     .file-actions { display: flex; gap: 6px; flex-shrink: 0; }
 
-    /* Modales */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0,0,0,0.5); backdrop-filter: blur(4px);
       display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 100;
@@ -203,9 +202,8 @@
       width: 100%; min-height: 140px; max-height: 44vh; border-radius: 10px;
       border: 1px solid var(--border); background: var(--bg);
       display: flex; align-items: center; justify-content: center;
-      overflow: hidden; position: relative; margin-bottom: 12px; cursor: pointer;
+      overflow: hidden; position: relative; margin-bottom: 12px;
     }
-    .preview-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .preview-box img, .preview-box canvas {
       max-width: 100%; max-height: 44vh; object-fit: contain; display: block;
     }
@@ -216,24 +214,6 @@
     .preview-badge {
       position: absolute; bottom: 8px; right: 8px; background: rgba(0,0,0,0.65);
       color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 999px;
-    }
-    .file-viewer-backdrop {
-      position: fixed; inset: 0; z-index: 200; background: var(--bg);
-    }
-    .file-viewer { height: 100%; display: flex; flex-direction: column; }
-    .file-viewer-header {
-      margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--border);
-      background: var(--surface);
-    }
-    .file-viewer-content {
-      flex: 1; min-height: 0; overflow: auto; padding: 12px;
-      display: flex; justify-content: center; background: var(--bg);
-    }
-    .file-viewer-content iframe { width: 100%; height: 100%; border: 0; background: #fff; }
-    .file-viewer-content img { max-width: 100%; max-height: 100%; object-fit: contain; align-self: center; }
-    .file-viewer-content pre {
-      width: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
-      font-family: monospace; font-size: 13px; color: var(--text);
     }
 
     .details-grid {
@@ -249,6 +229,12 @@
       text-align: center; padding: 48px 20px; color: var(--text-muted);
       border: 1px dashed var(--border); border-radius: var(--radius); font-size: 14px;
     }
+    .tabs-row {
+      display: flex; gap: 6px; margin-bottom: 16px; background: var(--bg);
+      padding: 4px; border-radius: 10px; border: 1px solid var(--border);
+    }
+    .tab-btn { flex: 1; border: none; background: transparent; padding: 8px; font-size: 13px; }
+    .tab-btn.active { background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,0.08); font-weight: 600; }
   </style>
 </head>
 <body>
@@ -258,9 +244,17 @@
     <div id="login-view" class="card login-box">
       <div class="lock-icon">🔒</div>
       <h1>Coffre privé</h1>
-      <p class="subtitle">Chiffrement de bout en bout • Biométrie matérielle</p>
+      <p class="subtitle">Chiffrement de bout en bout • Biométrie ou Code PIN</p>
+
+      <!-- Formulaire Code PIN PC (affiché automatiquement si configuré sur ce PC) -->
+      <form id="pin-login-form" class="hidden" style="margin-bottom: 14px;">
+        <input id="login-pin-input" type="password" placeholder="Code PIN ou mot de passe PC..." autocomplete="current-password" style="text-align:center; font-size:16px; letter-spacing:2px; margin-bottom:10px;" />
+        <button type="submit" id="btn-unlock-pin" class="primary full-width">Déverrouiller avec le PIN</button>
+      </form>
+
       <button id="btn-unlock" class="primary full-width">Déverrouiller avec empreinte</button>
-      <div style="margin-top: 12px;">
+
+      <div style="margin-top: 14px;">
         <button id="btn-show-setup" class="full-width" style="border:none; color: var(--text-muted); font-size: 13px;">
           Initialiser ou ajouter un appareil
         </button>
@@ -271,26 +265,53 @@
     <!-- VUE 2 : CONFIGURATION APPAREIL -->
     <div id="setup-view" class="card hidden" style="max-width: 480px; margin: 4vh auto 0;">
       <div class="modal-header">
-        <h2>Nouvel appareil</h2>
+        <h2>Ajouter un appareil</h2>
         <button id="btn-back-login" class="icon-btn">✕</button>
       </div>
-      <p class="subtitle">1. Créez votre clé biométrique et ajoutez-la sur Scaleway.</p>
-      <div style="display:flex; gap:8px; margin-bottom:10px;">
-        <input id="setup-username" type="text" placeholder="Nom de l'appareil (ex: Pixel Clément)" />
-        <button id="btn-register-passkey" class="primary" style="white-space:nowrap;">Créer clé</button>
-      </div>
-      <div id="setup-output" class="hidden" style="margin-bottom:16px;">
-        <textarea id="public-key-json" rows="3" readonly style="font-family:monospace; font-size:12px;"></textarea>
+
+      <div class="tabs-row">
+        <button id="tab-setup-pc" class="tab-btn active">💻 PC (Code PIN / Mot de passe)</button>
+        <button id="tab-setup-mobile" class="tab-btn">📱 Mobile (Empreinte)</button>
       </div>
 
-      <hr style="border:none; border-top:1px solid var(--border); margin:18px 0;" />
+      <!-- ONGLET A : CONFIGURATION PC PAR CODE PIN -->
+      <div id="panel-setup-pc">
+        <p class="subtitle">Configurez un code PIN ou mot de passe local pour déverrouiller ce PC sans clé USB.</p>
+        <label style="font-size:12px; color:var(--text-muted);">1. Clé Maître (copiée depuis votre téléphone via 🔑)</label>
+        <input id="pc-master-key-input" type="text" placeholder="Collez la Clé Maître..." style="margin: 4px 0 12px;" />
 
-      <p class="subtitle">2. Liez votre Clé Maître à cette empreinte.</p>
-      <div style="display:flex; gap:8px; margin-bottom:10px;">
-        <input id="master-key-input" type="text" placeholder="Collez la Clé Maître..." />
-        <button id="btn-gen-master" style="white-space:nowrap;">Générer</button>
+        <label style="font-size:12px; color:var(--text-muted);">2. Choisissez un code PIN ou mot de passe pour ce PC</label>
+        <input id="pc-pin-input" type="password" placeholder="Minimum 4 caractères..." style="margin: 4px 0 14px;" />
+
+        <button id="btn-setup-pc-pin" class="primary full-width">Générer la clé PC</button>
+
+        <div id="pc-setup-output" class="hidden" style="margin-top:16px;">
+          <p style="font-size:13px; font-weight:500; margin-bottom:6px;">3. Ajoutez ce JSON dans <code>ALLOWED_USERS_JSON</code> sur Scaleway, redéployez, puis revenez déverrouiller :</p>
+          <textarea id="pc-public-key-json" rows="4" readonly style="font-family:monospace; font-size:12px;"></textarea>
+        </div>
       </div>
-      <button id="btn-bind-master" class="primary full-width">Lier la Clé Maître à ma biométrie</button>
+
+      <!-- ONGLET B : CONFIGURATION MOBILE BIOMÉTRIE -->
+      <div id="panel-setup-mobile" class="hidden">
+        <p class="subtitle">1. Créez votre clé biométrique et ajoutez-la sur Scaleway.</p>
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <input id="setup-username" type="text" placeholder="Nom de l'appareil (ex: Pixel Clément)" />
+          <button id="btn-register-passkey" class="primary" style="white-space:nowrap;">Créer clé</button>
+        </div>
+        <div id="setup-output" class="hidden" style="margin-bottom:16px;">
+          <textarea id="public-key-json" rows="3" readonly style="font-family:monospace; font-size:12px;"></textarea>
+        </div>
+
+        <hr style="border:none; border-top:1px solid var(--border); margin:18px 0;" />
+
+        <p class="subtitle">2. Liez votre Clé Maître à cette empreinte.</p>
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <input id="master-key-input" type="text" placeholder="Collez la Clé Maître..." />
+          <button id="btn-gen-master" style="white-space:nowrap;">Générer</button>
+        </div>
+        <button id="btn-bind-master" class="primary full-width">Lier la Clé Maître à ma biométrie</button>
+      </div>
+
       <div id="setup-status" class="status-text"></div>
     </div>
 
@@ -307,7 +328,6 @@
         </div>
       </div>
 
-      <!-- Recherche & Ajout -->
       <div class="toolbar">
         <div class="search-wrapper">
           <span class="search-icon">🔍</span>
@@ -317,49 +337,27 @@
         <input id="file-input" type="file" class="hidden" />
       </div>
 
-      <!-- Barre des dossiers -->
       <div id="folders-bar" class="folders-bar"></div>
-
-      <!-- Barre des tags -->
       <div id="tags-bar" class="tags-bar hidden"></div>
-
-      <!-- Statut opération -->
       <div id="vault-status" class="status-text" style="margin-top:0; margin-bottom:8px;"></div>
-
-      <!-- Liste des fichiers -->
       <div id="file-list" class="file-list"></div>
     </div>
 
   </div>
 
-  <!-- MODALE 1 : APERÇU + DÉTAILS -->
+  <!-- MODALE 1 : APERÇU PAGE 1 + DÉTAILS + OUVERTURE EXTERNE -->
   <div id="open-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
         <h2 id="open-modal-title" style="margin:0; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Document</h2>
         <button id="btn-close-open-modal" class="icon-btn">✕</button>
       </div>
-
-      <!-- Zone d'aperçu Page 1 -->
-      <div id="preview-container" class="preview-box" role="button" tabindex="0" aria-label="Ouvrir l’aperçu complet"></div>
-
-      <!-- Fiche détails du document -->
+      <div id="preview-container" class="preview-box"></div>
       <div id="file-details-grid" class="details-grid"></div>
-
-      <!-- Actions -->
       <div class="modal-actions">
-        <button id="btn-action-download" class="full-width">⬇️ Télécharger et ouvrir</button>
+        <button id="btn-action-open-app" class="primary full-width">📲 Ouvrir avec (Drive PDF, lecteur...)</button>
+        <button id="btn-action-download" class="full-width">⬇️ Télécharger sur l'appareil</button>
       </div>
-    </div>
-  </div>
-
-  <div id="file-viewer-modal" class="file-viewer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="file-viewer-title">
-    <div class="file-viewer">
-      <div class="modal-header file-viewer-header">
-        <h2 id="file-viewer-title" style="margin:0; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Document</h2>
-        <button id="btn-close-file-viewer" class="icon-btn" aria-label="Fermer la visualisation">✕</button>
-      </div>
-      <div id="file-viewer-content" class="file-viewer-content"></div>
     </div>
   </div>
 
@@ -372,13 +370,10 @@
       </div>
       <label style="font-size:12px; color:var(--text-muted);">Nom du fichier</label>
       <input id="edit-file-name" type="text" style="margin: 4px 0 12px;" />
-
       <label style="font-size:12px; color:var(--text-muted);">Dossier</label>
       <select id="edit-file-folder" style="margin: 4px 0 12px;"></select>
-
       <label style="font-size:12px; color:var(--text-muted);">Tags (séparés par des virgules)</label>
       <input id="edit-file-tags" type="text" placeholder="ex: impots, 2026, urgent" style="margin: 4px 0 16px;" />
-
       <button id="btn-save-file-meta" class="primary full-width">Enregistrer</button>
     </div>
   </div>

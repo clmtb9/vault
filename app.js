@@ -1,8 +1,11 @@
 import {
   bufToB64,
+  hasLocalPinAccount,
   lockVaultMemory,
+  setupLocalPinAccess,
+  unlockWithLocalPin,
   unlockWithBiometrics,
-  verifyBiometricAction,
+  verifySensitiveAction,
   registerPasskey,
   bindMasterKey,
   readEncryptedJson,
@@ -24,44 +27,29 @@ let searchQuery = '';
 let currentPreviewUrl = null;
 let pdfJsLib = null;
 
+// Initialisation de l'écran de connexion selon l'appareil (PC avec PIN vs Mobile)
+function refreshLoginMode() {
+  const pinForm = document.getElementById('pin-login-form');
+  const bioBtn = document.getElementById('btn-unlock');
+  if (hasLocalPinAccount()) {
+    pinForm?.classList.remove('hidden');
+    bioBtn?.classList.remove('primary');
+    bioBtn.textContent = 'Ou déverrouiller avec empreinte';
+    document.getElementById('login-pin-input')?.focus();
+  } else {
+    pinForm?.classList.add('hidden');
+    bioBtn?.classList.add('primary');
+    bioBtn.textContent = 'Déverrouiller avec empreinte';
+  }
+}
+refreshLoginMode();
+
 async function getPdfJs() {
   if (!pdfJsLib) {
     pdfJsLib = await import('https://esm.sh/pdfjs-dist@4.4.168/build/pdf.min.mjs');
     pdfJsLib.GlobalWorkerOptions.workerSrc = 'https://esm.sh/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
   }
   return pdfJsLib;
-}
-
-function openFileViewer(fileMeta, mime, decBuffer) {
-  const modal = document.getElementById('file-viewer-modal');
-  const title = document.getElementById('file-viewer-title');
-  const content = document.getElementById('file-viewer-content');
-  if (!modal || !title || !content || !currentPreviewUrl) return;
-
-  title.textContent = fileMeta.name;
-  content.replaceChildren();
-
-  if (mime === 'application/pdf') {
-    const frame = document.createElement('iframe');
-    frame.src = currentPreviewUrl;
-    frame.title = fileMeta.name;
-    content.appendChild(frame);
-  } else if (mime.startsWith('image/')) {
-    const image = document.createElement('img');
-    image.src = currentPreviewUrl;
-    image.alt = fileMeta.name;
-    content.appendChild(image);
-  } else if (mime.startsWith('text/')) {
-    const text = document.createElement('pre');
-    text.textContent = new TextDecoder().decode(decBuffer);
-    content.appendChild(text);
-  } else {
-    const message = document.createElement('p');
-    message.textContent = 'Ce format ne peut pas être visualisé dans l’application.';
-    content.appendChild(message);
-  }
-
-  modal.classList.remove('hidden');
 }
 
 const normalizeStr = (str) =>
@@ -97,7 +85,6 @@ function inferMimeType(fileMeta) {
   return 'application/octet-stream';
 }
 
-// --- CHARGEMENT & SAUVEGARDE ---
 async function loadVault() {
   const raw = await readEncryptedJson('index.json.enc', { folders: [], files: [] });
   if (Array.isArray(raw)) {
@@ -117,7 +104,25 @@ async function saveVault() {
   await writeEncryptedJson('index.json.enc', vaultData);
 }
 
-// --- VERROUILLAGE / DÉVERROUILLAGE ---
+// --- DÉVERROUILLAGE PAR PIN PC ---
+document.getElementById('pin-login-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const status = document.getElementById('login-status');
+  const pinInput = document.getElementById('login-pin-input');
+  try {
+    await unlockWithLocalPin(pinInput.value, (msg) => { status.textContent = msg; });
+    status.textContent = 'Chargement du coffre...';
+    await loadVault();
+    pinInput.value = '';
+    status.textContent = '';
+    document.getElementById('login-view')?.classList.add('hidden');
+    document.getElementById('vault-view')?.classList.remove('hidden');
+  } catch (err) {
+    status.textContent = 'Erreur : ' + err.message;
+  }
+});
+
+// --- DÉVERROUILLAGE PAR EMPREINTE ---
 document.getElementById('btn-unlock').onclick = async () => {
   const status = document.getElementById('login-status');
   try {
@@ -146,17 +151,18 @@ function lockNow() {
   document.getElementById('vault-view')?.classList.add('hidden');
   document.getElementById('login-view')?.classList.remove('hidden');
   document.getElementById('login-status').textContent = 'Coffre verrouillé.';
+  refreshLoginMode();
 }
 
 document.getElementById('btn-lock-manual').onclick = lockNow;
 
-// --- RECHERCHE SANS CASSE ET PAR PARTIES DE NOMS / TAGS ---
+// --- RECHERCHE ---
 document.getElementById('search-input').oninput = (e) => {
   searchQuery = e.target.value;
   renderFiles();
 };
 
-// --- BARRE DES DOSSIERS ---
+// --- DOSSIERS ---
 function renderFolders() {
   const bar = document.getElementById('folders-bar');
   if (!bar) return;
@@ -230,8 +236,8 @@ async function editOrDeleteFolder(folderId) {
   try {
     if (newName.trim() === '') {
       if (!confirm(`Supprimer le dossier "${folder.name}" ?`)) return;
-      status.textContent = 'Confirmez votre empreinte pour supprimer le dossier...';
-      await verifyBiometricAction();
+      status.textContent = 'Confirmation requise pour supprimer le dossier...';
+      await verifySensitiveAction();
       vaultData.folders = vaultData.folders.filter(f => f.id !== folderId);
       vaultData.files.forEach(f => { if (f.folderId === folderId) f.folderId = null; });
       if (activeFolderId === folderId) activeFolderId = 'all';
@@ -248,7 +254,7 @@ async function editOrDeleteFolder(folderId) {
   }
 }
 
-// --- BARRE DES TAGS ---
+// --- TAGS ---
 function renderTagsBar() {
   const bar = document.getElementById('tags-bar');
   if (!bar) return;
@@ -284,7 +290,7 @@ function renderTagsBar() {
   });
 }
 
-// --- LISTE DES FICHIERS ---
+// --- FICHIERS ---
 function getFileIcon(mime) {
   if (mime.startsWith('image/')) return '🖼️';
   if (mime === 'application/pdf') return '📄';
@@ -335,9 +341,7 @@ function renderFiles() {
     main.className = 'file-main';
     main.onclick = () => openDocumentModal(f);
 
-    const tagsHtml = (f.tags || [])
-      .map(t => `<span class="tag-chip">#${t}</span>`)
-      .join('');
+    const tagsHtml = (f.tags || []).map(t => `<span class="tag-chip">#${t}</span>`).join('');
 
     main.innerHTML = `
       <div class="file-badge">${getFileIcon(mime)}</div>
@@ -364,8 +368,8 @@ function renderFiles() {
     const btnDel = document.createElement('button');
     btnDel.className = 'icon-btn danger';
     btnDel.textContent = '🗑️';
-    btnDel.title = 'Supprimer (empreinte requise)';
-    btnDel.onclick = () => deleteFileWithBiometrics(f);
+    btnDel.title = 'Supprimer';
+    btnDel.onclick = () => deleteFileProtected(f);
 
     actions.append(btnEdit, btnDel);
     row.append(main, actions);
@@ -373,7 +377,7 @@ function renderFiles() {
   });
 }
 
-// --- MODALE : APERÇU PAGE 1 + DÉTAILS + OUVERTURE EXTERNE DIRECTE ---
+// --- MODALE APERÇU PAGE 1 + DÉTAILS + OUVERTURE ---
 async function openDocumentModal(fileMeta) {
   const status = document.getElementById('vault-status');
   try {
@@ -381,6 +385,7 @@ async function openDocumentModal(fileMeta) {
     const decBuffer = await downloadDecryptedFile(fileMeta.id);
     const mime = inferMimeType(fileMeta);
     const blob = new Blob([decBuffer], { type: mime });
+    const fileObj = new File([blob], fileMeta.name, { type: mime, lastModified: Date.now() });
 
     if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
     currentPreviewUrl = URL.createObjectURL(blob);
@@ -419,22 +424,10 @@ async function openDocumentModal(fileMeta) {
         previewBox.appendChild(img);
       } else if (mime.startsWith('text/')) {
         const text = new TextDecoder().decode(decBuffer).slice(0, 1200);
-        previewBox.innerHTML = '';
-        const previewText = document.createElement('div');
-        previewText.className = 'preview-text';
-        previewText.textContent = text;
-        previewBox.appendChild(previewText);
+        previewBox.innerHTML = `<div class="preview-text">${text.replace(/</g, '&lt;')}</div>`;
       } else {
         previewBox.innerHTML = `<span style="font-size:36px;">${getFileIcon(mime)}</span>`;
       }
-      previewBox.setAttribute('aria-label', `Ouvrir l’aperçu complet de ${fileMeta.name}`);
-      previewBox.onclick = () => openFileViewer(fileMeta, mime, decBuffer);
-      previewBox.onkeydown = (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          openFileViewer(fileMeta, mime, decBuffer);
-        }
-      };
     }
 
     const folderName = vaultData.folders.find(fld => fld.id === fileMeta.folderId)?.name || 'Non classé';
@@ -451,15 +444,31 @@ async function openDocumentModal(fileMeta) {
         <div class="details-value">${tagsDisplay}</div>
         <div class="details-label">Taille</div>
         <div class="details-value">${formatFileSize(fileMeta.size)}</div>
+        <div class="details-label">Type</div>
+        <div class="details-value">${mime}</div>
         <div class="details-label">Ajouté le</div>
         <div class="details-value">${fileMeta.date}</div>
       `;
     }
 
+    const btnOpenApp = document.getElementById('btn-action-open-app');
+    if (btnOpenApp) {
+      btnOpenApp.onclick = async () => {
+        if (navigator.canShare && navigator.canShare({ files: [fileObj] })) {
+          try {
+            await navigator.share({ files: [fileObj], title: fileMeta.name });
+            return;
+          } catch (err) {
+            if (err.name === 'AbortError') return;
+          }
+        }
+        window.open(currentPreviewUrl, '_blank');
+      };
+    }
+
     const btnDownload = document.getElementById('btn-action-download');
     if (btnDownload) {
       btnDownload.onclick = () => {
-        window.open(currentPreviewUrl, '_blank', 'noopener,noreferrer');
         const a = document.createElement('a');
         a.href = currentPreviewUrl;
         a.download = fileMeta.name;
@@ -476,20 +485,10 @@ async function openDocumentModal(fileMeta) {
   }
 }
 
-function closeFileViewer() {
-  document.getElementById('file-viewer-modal')?.classList.add('hidden');
-  document.getElementById('file-viewer-content')?.replaceChildren();
-}
-
 function closeOpenModal() {
-  closeFileViewer();
   document.getElementById('open-modal')?.classList.add('hidden');
   const previewBox = document.getElementById('preview-container');
-  if (previewBox) {
-    previewBox.innerHTML = '';
-    previewBox.onclick = null;
-    previewBox.onkeydown = null;
-  }
+  if (previewBox) previewBox.innerHTML = '';
   if (currentPreviewUrl) {
     URL.revokeObjectURL(currentPreviewUrl);
     currentPreviewUrl = null;
@@ -497,9 +496,8 @@ function closeOpenModal() {
 }
 
 document.getElementById('btn-close-open-modal')?.addEventListener('click', closeOpenModal);
-document.getElementById('btn-close-file-viewer')?.addEventListener('click', closeFileViewer);
 
-// --- MODALE ÉDITION : NOM, DOSSIER ET TAGS ---
+// --- MODALE ÉDITION ---
 function openEditFileModal(fileMeta, isNewUpload = false) {
   const heading = document.getElementById('edit-modal-heading');
   if (heading) heading.textContent = isNewUpload ? 'Classer le nouveau document' : 'Modifier le document';
@@ -548,13 +546,13 @@ document.getElementById('btn-close-edit-modal')?.addEventListener('click', () =>
   document.getElementById('edit-file-modal')?.classList.add('hidden');
 });
 
-// --- SUPPRESSION PROTÉGÉE PAR EMPREINTE ---
-async function deleteFileWithBiometrics(fileMeta) {
+// --- SUPPRESSION PROTÉGÉE ---
+async function deleteFileProtected(fileMeta) {
   if (!confirm(`Supprimer définitivement "${fileMeta.name}" ?`)) return;
   const status = document.getElementById('vault-status');
   try {
-    status.textContent = 'Confirmez votre empreinte pour supprimer...';
-    await verifyBiometricAction();
+    status.textContent = 'Confirmation requise pour supprimer...';
+    await verifySensitiveAction();
 
     status.textContent = 'Suppression chiffrée en cours...';
     await s3Delete(`files/${fileMeta.id}.enc`);
@@ -607,7 +605,7 @@ document.getElementById('file-input').onchange = async (e) => {
   }
 };
 
-// --- NAVIGATION CONFIGURATION & PARTAGE CLÉ ---
+// --- NAVIGATION CONFIGURATION & ONGLETS PC / MOBILE ---
 document.getElementById('btn-show-setup').onclick = () => {
   document.getElementById('login-view')?.classList.add('hidden');
   document.getElementById('setup-view')?.classList.remove('hidden');
@@ -615,6 +613,36 @@ document.getElementById('btn-show-setup').onclick = () => {
 document.getElementById('btn-back-login').onclick = () => {
   document.getElementById('setup-view')?.classList.add('hidden');
   document.getElementById('login-view')?.classList.remove('hidden');
+  refreshLoginMode();
+};
+
+document.getElementById('tab-setup-pc').onclick = () => {
+  document.getElementById('tab-setup-pc').classList.add('active');
+  document.getElementById('tab-setup-mobile').classList.remove('active');
+  document.getElementById('panel-setup-pc').classList.remove('hidden');
+  document.getElementById('panel-setup-mobile').classList.add('hidden');
+};
+
+document.getElementById('tab-setup-mobile').onclick = () => {
+  document.getElementById('tab-setup-mobile').classList.add('active');
+  document.getElementById('tab-setup-pc').classList.remove('active');
+  document.getElementById('panel-setup-mobile').classList.remove('hidden');
+  document.getElementById('panel-setup-pc').classList.add('hidden');
+};
+
+document.getElementById('btn-setup-pc-pin').onclick = async () => {
+  const status = document.getElementById('setup-status');
+  try {
+    const masterB64 = document.getElementById('pc-master-key-input').value.trim();
+    const pin = document.getElementById('pc-pin-input').value;
+    const userEntry = await setupLocalPinAccess(pin, masterB64);
+
+    document.getElementById('pc-setup-output').classList.remove('hidden');
+    document.getElementById('pc-public-key-json').value = JSON.stringify(userEntry);
+    status.textContent = 'Clé PC générée ! Ajoutez le JSON ci-dessus dans Scaleway puis revenez déverrouiller.';
+  } catch (e) {
+    status.textContent = 'Erreur : ' + e.message;
+  }
 };
 
 document.getElementById('btn-register-passkey').onclick = async () => {

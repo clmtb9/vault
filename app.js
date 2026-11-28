@@ -1,8 +1,5 @@
 import { startRegistration, startAuthentication } from 'https://esm.sh/@simplewebauthn/browser@10.0.0';
 
-// =========================================================================
-// SEULE LIGNE À MODIFIER : Collez l'URL de votre fonction Scaleway Serverless
-// =========================================================================
 const API_URL = 'https://vaultns4fnm0pvd-vault-auth.functions.fnc.fr-par.scw.cloud';
 const RP_ID = 'clmtb9.github.io';
 
@@ -15,6 +12,7 @@ if ('serviceWorker' in navigator) {
 }
 
 const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const bufToB64Url = (buf) => bufToB64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64ToBuf = (b64) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 
 async function deriveWrappingKey(prfOutput) {
@@ -188,22 +186,26 @@ document.getElementById('btn-back-login').onclick = () => {
 };
 
 document.getElementById('btn-register-passkey').onclick = async () => {
-  const name = document.getElementById('setup-username').value || 'Clément';
-  const challenge = bufToB64(crypto.getRandomValues(new Uint8Array(32)));
-  const reg = await startRegistration({
-    challenge,
-    rp: { name: 'Vault Clmtb9', id: RP_ID },
-    user: { id: bufToB64(crypto.getRandomValues(new Uint8Array(16))), name, displayName: name },
-    pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
-    authenticatorSelection: { userVerification: 'required', residentKey: 'required' },
-    extensions: { prf: {} }
-  });
-  document.getElementById('setup-output').classList.remove('hidden');
-  document.getElementById('public-key-json').value = JSON.stringify({
-    id: reg.id,
-    publicKey: reg.response.publicKey,
-    counter: 0
-  });
+  const status = document.getElementById('setup-status');
+  try {
+    const name = document.getElementById('setup-username').value || 'Clément';
+    const challenge = bufToB64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const reg = await startRegistration({
+      challenge,
+      rp: { name: 'Vault Clmtb9', id: RP_ID },
+      user: { id: bufToB64Url(crypto.getRandomValues(new Uint8Array(16))), name, displayName: name },
+      pubKeyCredParams: [{ alg: -7, type: 'public-key' }],
+      authenticatorSelection: { userVerification: 'required', residentKey: 'required' },
+      extensions: { prf: {} }
+    });
+
+    const { userEntry } = await apiCall({ action: 'reg-verify', challenge, credential: reg });
+    document.getElementById('setup-output').classList.remove('hidden');
+    document.getElementById('public-key-json').value = JSON.stringify(userEntry);
+    status.textContent = 'Passkey enregistrée ! Copiez le JSON ci-dessus dans Scaleway.';
+  } catch (e) {
+    status.textContent = 'Erreur : ' + e.message;
+  }
 };
 
 document.getElementById('btn-gen-master').onclick = async () => {

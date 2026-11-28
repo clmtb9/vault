@@ -408,8 +408,6 @@ async function openDocumentModal(fileMeta) {
         <div class="details-value">${tagsDisplay}</div>
         <div class="details-label">Taille</div>
         <div class="details-value">${formatFileSize(fileMeta.size)}</div>
-        <div class="details-label">Type</div>
-        <div class="details-value">${mime}</div>
         <div class="details-label">Ajouté le</div>
         <div class="details-value">${fileMeta.date}</div>
       `;

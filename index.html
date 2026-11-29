@@ -242,6 +242,25 @@
     }
     .file-viewer-content iframe { width: 100%; height: 100%; border: 0; background: #fff; border-radius: 8px; }
     .file-viewer-content img { max-width: 100%; max-height: 100%; object-fit: contain; align-self: center; }
+    .file-viewer-content img.zoomed { max-width: none; max-height: none; align-self: flex-start; }
+    .file-viewer-content.pdf-mode { display: block; touch-action: pan-x pan-y; }
+    .file-viewer-content video { max-width: 100%; max-height: 100%; align-self: center; background: #000; border-radius: 8px; }
+    .pdf-stage { width: max-content; margin: 0 auto; }
+    .pdf-stage canvas { display: block; border-radius: 4px; box-shadow: var(--shadow); background: #fff; }
+    .file-viewer-toolbar {
+      display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
+      padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .file-viewer-toolbar:empty { display: none; }
+    .viewer-btn { padding: 6px 12px; font-size: 14px; min-width: 40px; }
+    .viewer-btn:disabled { opacity: 0.4; }
+    .viewer-page-input { width: 56px; margin: 0; text-align: center; padding: 6px; }
+    .viewer-label { font-size: 13px; color: var(--text-muted); }
+    .viewer-speed { width: auto; margin: 0; padding: 6px 8px; }
+    .audio-card { align-self: center; width: 100%; max-width: 460px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    .audio-card-icon { font-size: 64px; }
+    .audio-card-name { font-size: 14px; text-align: center; overflow-wrap: anywhere; }
+    .audio-card audio { width: 100%; }
     .file-viewer-content pre {
       width: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
       font-family: monospace; font-size: 13px; color: var(--text);
@@ -665,6 +684,7 @@
         <h2 id="file-viewer-title" style="margin:0; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Document</h2>
         <button id="btn-close-file-viewer" class="icon-btn" aria-label="Fermer la visualisation">✕</button>
       </div>
+      <div id="file-viewer-toolbar" class="file-viewer-toolbar"></div>
       <div id="file-viewer-content" class="file-viewer-content"></div>
     </div>
   </div>

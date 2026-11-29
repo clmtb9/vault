@@ -2,6 +2,12 @@
 
 PWA de coffre-fort chiffré, JavaScript vanilla (modules ES), publiée sur GitHub Pages.
 
+## Codes 2FA (modale, copie, validité, historique)
+
+- Bouton « Copier le code » (et toucher le code) : copie sans espaces via `copyToClipboard` (même module que les fiches, `clipboard.js`), retour « Copié ✓ — effacement dans 30 s » (`aria-live="polite"`). Effacement après le plus court de : délai réglé et expiration du code ; n'efface pas un contenu étranger. Repli : texte sélectionnable puis `execCommand('copy')`. Option « Fermer après la copie ». Aucune notification de copie ne contient le code.
+- Compte à rebours (`otp.js`) : barre + `mm:ss`, alerte sous 30 s (texte + motif, pas la couleur seule), « Code probablement expiré » à zéro (copie toujours possible). Sans durée détectée : « Reçu il y a X min ». Voir `backend/OTP-SETUP.md` pour la détection côté Scaleway.
+- Historique « Codes récents » : en mémoire uniquement, 10 entrées / 10 min par défaut (5/10/30 min ou désactivé), doublons < 60 s ignorés, codes masqués (re-masquage automatique), purge au verrouillage, à la fermeture et via « Tout effacer ». Seuls les codes reçus application ouverte sont captés.
+
 ## Verrouillage automatique
 
 - Délai réglable (⏱ « Verrouillage automatique ») : 30 s, 1 min, **2 min (défaut)**, 5 min, 15 min, « dès l’arrière-plan ». Pas d’option « Jamais » ; en mode « arrière-plan », une limite de 15 min s’applique aussi en avant-plan.

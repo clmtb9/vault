@@ -1,49 +1,5 @@
 import { test, expect } from '@playwright/test';
-
-// Remplace vault-core.js (chiffrement/réseau) par un module factice : seuls l'interface et le verrouillage sont testés.
-const CORE_STUB = `
-let unlocked = false;
-window.__vaultStub = { lockCalls: 0, writes: 0 };
-export const API_URL = '', RP_ID = 'localhost', CHUNK_SIZE = 8 * 1024 * 1024;
-export const bufToB64 = () => '';
-export const b64UrlToBuf = () => new Uint8Array();
-export const hasLocalPinAccount = () => true;
-export const isUnlocked = () => unlocked;
-export function lockVaultMemory() { unlocked = false; window.__vaultStub.lockCalls++; }
-export const apiCall = async () => ({});
-export const setupLocalPinAccess = async () => {};
-export const unlockWithLocalPin = async () => { unlocked = true; };
-export const unlockWithBiometrics = async () => { unlocked = true; };
-export const verifySensitiveAction = async () => {};
-export const registerPasskey = async () => ({});
-export const bindMasterKey = async () => {};
-export const readEncryptedJson = async () => window.__vaultIndex;
-export const writeEncryptedJson = async () => { window.__vaultStub.writes++; };
-export const downloadDecryptedFile = async () => new ArrayBuffer(8);
-export const deleteStoredFile = async () => {};
-export const uploadSingleFile = async () => ({});
-export const uploadFileChunk = async () => ({});
-export const deleteChunks = async () => {};
-export const exportRawMasterKeyB64 = async () => '';
-`;
-
-const INDEX = {
-  folders: [],
-  people: [],
-  files: [
-    { id: 'f1', name: 'SECRETDOC.txt', type: 'text/plain', size: 10, tags: [], date: '01/01/2026', ocrText: 'SECRET-OCR-TEXT' },
-    { id: 'n1', kind: 'note', name: 'SECRETTITLE', tags: [], date: '01/01/2026', secrets: [{ label: 'Code', value: 'SECRETVALUE', masked: false }] }
-  ]
-};
-const LEAKS = ['SECRETDOC', 'SECRETTITLE', 'SECRETVALUE', 'SECRET-OCR-TEXT'];
-
-async function openPage(context) {
-  const page = await context.newPage();
-  await page.route('**/vault-core.js', (route) => route.fulfill({ contentType: 'text/javascript', body: CORE_STUB }));
-  await page.route('https://esm.sh/**', (route) => route.abort());
-  await page.addInitScript((index) => { window.__vaultIndex = index; }, INDEX);
-  return page;
-}
+import { openPage, LEAKS } from './helpers.js';
 
 async function unlockAndExposeSecrets(page) {
   await page.goto('/index.html');

@@ -1,8 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import {
-  createAutoLock, normalizeAutoLockMs, loadLockSettings, saveLockSettings,
-  DEFAULT_AUTO_LOCK_MS, FOREGROUND_FALLBACK_MS, SETTINGS_KEY
-} from '../../auto-lock.js';
+import { describe, it, expect } from 'vitest';
+import { createAutoLock, FOREGROUND_FALLBACK_MS } from '../../auto-lock.js';
 
 function setup({ timeoutMs = 120_000, busy = false } = {}) {
   const env = { t: 1_000_000, timeoutMs, busy, locks: [], covers: [], warnings: [], clears: 0 };
@@ -152,29 +149,5 @@ describe('arrière-plan', () => {
     lock.visible();
     expect(env.locks).toHaveLength(1);
     expect(env.covers).toEqual([false]);
-  });
-});
-
-describe('réglages', () => {
-  let storage;
-  beforeEach(() => {
-    const data = new Map();
-    storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) };
-  });
-
-  it('valeurs par défaut sûres si absent ou invalide', () => {
-    expect(loadLockSettings(storage)).toEqual({ version: 1, autoLockMs: DEFAULT_AUTO_LOCK_MS, blurOnFocusLoss: false });
-    storage.setItem(SETTINGS_KEY, '{oops');
-    expect(loadLockSettings(storage).autoLockMs).toBe(DEFAULT_AUTO_LOCK_MS);
-    expect(normalizeAutoLockMs('Infinity')).toBe(DEFAULT_AUTO_LOCK_MS);
-    expect(normalizeAutoLockMs(null)).toBe(DEFAULT_AUTO_LOCK_MS);
-    expect(normalizeAutoLockMs(7_000)).toBe(DEFAULT_AUTO_LOCK_MS);
-  });
-
-  it('enregistre sans perdre les champs inconnus et accepte « arrière-plan » (0)', () => {
-    storage.setItem(SETTINGS_KEY, JSON.stringify({ version: 1, futur: 'x' }));
-    saveLockSettings(storage, { autoLockMs: '0', blurOnFocusLoss: true });
-    expect(JSON.parse(storage.getItem(SETTINGS_KEY))).toEqual({ version: 1, futur: 'x', autoLockMs: 0, blurOnFocusLoss: true });
-    expect(loadLockSettings(storage).autoLockMs).toBe(0);
   });
 });

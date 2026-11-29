@@ -25,19 +25,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Vérification syntaxique JS
+        env:
+          MODULES: app.js vault-core.js upload-queue.js auto-lock.js settings.js clipboard.js otp.js ocr-fields.js organize.js sw.js
         run: |
-          node --check app.js
-          node --check vault-core.js
-          node --check upload-queue.js
-          node --check auto-lock.js
-          node --check ocr-fields.js
-          node --check organize.js
-          node --check sw.js
+          for f in $MODULES; do node --check "$f"; done
 
       - name: Préparer l'artefact statique (sans backend)
+        env:
+          MODULES: app.js vault-core.js upload-queue.js auto-lock.js settings.js clipboard.js otp.js ocr-fields.js organize.js sw.js
         run: |
           mkdir -p _site
-          cp index.html app.js vault-core.js upload-queue.js auto-lock.js ocr-fields.js organize.js sw.js manifest.json icon-*.png _site/
+          cp index.html $MODULES manifest.json icon-*.png _site/
           if [ -d "icons" ]; then cp -r icons _site/; fi
 
       - name: Setup Pages

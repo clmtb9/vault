@@ -122,11 +122,22 @@ function closeVaultNotifications(entryId, tag) {
 const autoCloseDeadlines = new Map();
 const otpDeliveries = new Map();
 
+function closeOtpNotifications() {
+  return self.registration.getNotifications().then((list) => {
+    list.filter((n) => n.data && n.data.type === 'VAULT_OTP').forEach((n) => n.close());
+  });
+}
+
 self.addEventListener('message', (event) => {
   const msg = event.data;
   if (msg?.type === 'VAULT_OTP_ACK') {
     const delivery = otpDeliveries.get(msg.id);
-    if (delivery && delivery.clientId === event.source?.id) delivery.resolve();
+    if (delivery && delivery.clientId === event.source?.id) {
+      delivery.resolve();
+      // Le code est affiché dans l'application : on ne le laisse pas dans les données d'une notification
+      const closing = closeOtpNotifications();
+      event.waitUntil?.(closing);
+    }
     return;
   }
   if (!msg || msg.type !== 'VAULT_NOTIF_AUTOCLOSE') return;
@@ -156,6 +167,17 @@ self.addEventListener('push', (event) => {
         !Number.isFinite(otp.timestamp)) {
       await self.registration.showNotification('Notification Vault', { body: 'Notification reçue mais illisible.', icon: '/vault/icon-192.png' });
       return;
+    }
+    const appClients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+      .filter((c) => new URL(c.url).pathname.startsWith('/vault/'));
+    if (appClients.length) {
+      // Application ouverte : le code est transmis directement (historique en mémoire), sans notification
+      const visible = appClients.find((c) => c.visibilityState === 'visible');
+      appClients.filter((c) => c !== visible).forEach((c) => c.postMessage({ type: 'VAULT_OTP_RECEIVED', otp }));
+      if (visible) {
+        await deliverOtp(visible, otp);
+        return;
+      }
     }
     await self.registration.showNotification('Code de sécurité reçu', {
       body: `${otp.institution.slice(0, 100)} · ${otp.recipientAccount.slice(0, 254)}`,

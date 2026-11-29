@@ -201,8 +201,25 @@
     .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
     .modal-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
     .otp-modal { text-align: center; }
-    .otp-code { font: bold clamp(32px, 10vw, 42px) monospace; letter-spacing: .12em; margin: 24px 0; overflow-wrap: anywhere; }
+    .otp-code { font: bold clamp(32px, 10vw, 42px) monospace; letter-spacing: .12em; margin: 24px 0; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; cursor: pointer; }
+    .otp-code:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
+    .otp-copy-btn { padding: 18px 16px; font-size: 18px; font-weight: 700; }
+    .otp-copy-btn.dim { opacity: .6; }
+    .otp-option { justify-content: center; margin-top: 12px; font-size: 14px; }
     .otp-account { color: var(--text-muted); overflow-wrap: anywhere; }
+    .otp-validity { margin: 4px 0 8px; }
+    .otp-progress { height: 10px; background: var(--border); border-radius: 999px; overflow: hidden; margin: 6px 0; }
+    .otp-progress-fill { height: 100%; width: 100%; background: var(--accent); transition: none; }
+    .otp-validity.warn .otp-progress-fill { background: var(--danger, #b33636); background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.35) 0 6px, transparent 6px 12px); }
+    .otp-countdown { font: 600 20px monospace; font-variant-numeric: tabular-nums; }
+    .otp-expiry-text { font-weight: 600; min-height: 1.3em; }
+    .otp-history-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; max-height: 50vh; overflow-y: auto; }
+    .otp-history-item { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+    .otp-history-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
+    .otp-history-meta { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+    .otp-history-code { font: bold 20px monospace; letter-spacing: .1em; }
+    .otp-history-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .otp-history-empty { color: var(--text-muted); font-size: 14px; padding: 8px 0; }
 
     .preview-box {
       width: 100%; min-height: 140px; max-height: 44vh; border-radius: 10px;
@@ -681,6 +698,7 @@
           <span id="file-count" style="font-size:12px; color:var(--text-muted); background:var(--surface); border:1px solid var(--border); padding:2px 8px; border-radius:999px;">0</span>
         </div>
         <div class="topbar-actions">
+          <button id="btn-otp-history" class="icon-btn" title="Codes 2FA reçus récemment">🔢 Codes récents</button>
           <button id="btn-ocr-index" class="icon-btn hidden" title="Indexer le texte (OCR) des documents non analysés">🔎 Indexer OCR</button>
           <button id="btn-share-key" class="icon-btn" title="Partager la Clé Maître">🔑</button>
           <button id="btn-lock-manual" class="icon-btn" title="Verrouiller maintenant">🔒 Verrouiller</button>
@@ -727,12 +745,37 @@
         <div class="otp-account">Expéditeur indiqué par le message, non vérifié</div>
         <div id="otp-account" class="otp-account"></div>
         <div id="otp-time" class="otp-account"></div>
-        <div id="otp-code" class="otp-code"></div>
-        <button id="btn-copy-otp" class="primary full-width">Copier le code</button>
+        <div id="otp-age" class="otp-account hidden"></div>
+        <div id="otp-validity" class="otp-validity hidden">
+          <div id="otp-validity-label" class="otp-account">Validité indiquée par le mail</div>
+          <div id="otp-progress" class="otp-progress" role="progressbar" aria-labelledby="otp-validity-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div id="otp-progress-fill" class="otp-progress-fill"></div></div>
+          <div id="otp-countdown" class="otp-countdown">00:00</div>
+          <div id="otp-expiry-text" class="otp-expiry-text" role="status" aria-live="polite"></div>
+        </div>
+        <div id="otp-code" class="otp-code" role="button" tabindex="0" aria-label="Copier le code" title="Toucher pour copier"></div>
+        <button id="btn-copy-otp" class="primary full-width otp-copy-btn">Copier le code</button>
+        <label class="lock-check otp-option"><input type="checkbox" id="otp-close-after-copy" /> Fermer après la copie</label>
         <div id="otp-status" class="status-text" aria-live="polite"></div>
       </div>
     </div>
 
+  </div>
+
+  <!-- MODALE : CODES 2FA RÉCENTS (en mémoire uniquement) -->
+  <div id="otp-history-modal" class="modal-backdrop hidden" style="z-index: 310;" role="dialog" aria-modal="true" aria-labelledby="otp-history-heading">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="otp-history-heading" style="margin:0; font-size:17px;">Codes récents</h2>
+        <button id="btn-close-otp-history" class="icon-btn" aria-label="Fermer">✕</button>
+      </div>
+      <p class="status-text" style="margin:0 0 10px; text-align:left;">Conservés en mémoire uniquement, effacés au verrouillage et à la fermeture. Seuls les codes reçus pendant que l’application est ouverte sont captés.</p>
+      <label for="otp-history-retention" style="font-size:12px; color:var(--text-muted);">Durée de conservation</label>
+      <select id="otp-history-retention" style="margin:4px 0 12px;"></select>
+      <div id="otp-history-list" class="otp-history-list"></div>
+      <div class="modal-actions" style="flex-direction: row; justify-content: flex-end;">
+        <button id="btn-otp-history-clear" class="danger">Tout effacer</button>
+      </div>
+    </div>
   </div>
 
   <!-- MODALE 1 : APERÇU PAGE 1 + DÉTAILS + OUVERTURE EXTERNE -->

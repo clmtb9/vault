@@ -1,7 +1,5 @@
 // Verrouillage automatique : logique pure (horloge et effets injectés) pour être testable sans navigateur.
 
-export const SETTINGS_KEY = 'vault_settings_v1';
-export const SETTINGS_VERSION = 1;
 export const DEFAULT_AUTO_LOCK_MS = 120_000;
 export const FOREGROUND_FALLBACK_MS = 900_000;
 export const WARNING_MS = 10_000;
@@ -22,30 +20,6 @@ export function normalizeAutoLockMs(value) {
   if (value === null || value === undefined || value === '') return DEFAULT_AUTO_LOCK_MS;
   const n = Number(value);
   return AUTO_LOCK_CHOICES.some((c) => c.ms === n) ? n : DEFAULT_AUTO_LOCK_MS;
-}
-
-// Réglages par appareil. Champ absent ou invalide = valeur par défaut sûre.
-export function loadLockSettings(storage) {
-  let raw = {};
-  try { raw = JSON.parse(storage.getItem(SETTINGS_KEY)) || {}; } catch (_) { raw = {}; }
-  return {
-    version: SETTINGS_VERSION,
-    autoLockMs: normalizeAutoLockMs(raw.autoLockMs),
-    blurOnFocusLoss: raw.blurOnFocusLoss === true
-  };
-}
-
-export function saveLockSettings(storage, settings) {
-  let existing = {};
-  try { existing = JSON.parse(storage.getItem(SETTINGS_KEY)) || {}; } catch (_) { existing = {}; }
-  const next = {
-    ...existing,
-    version: SETTINGS_VERSION,
-    autoLockMs: normalizeAutoLockMs(settings.autoLockMs),
-    blurOnFocusLoss: settings.blurOnFocusLoss === true
-  };
-  try { storage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch (_) {}
-  return next;
 }
 
 export function createAutoLock({

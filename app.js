@@ -19,7 +19,12 @@ import {
   exportRawMasterKeyB64
 } from './vault-core.js';
 import { configureUploadQueue, enqueueFiles, showInterruptedUploads, hasActiveUploads, onUploadsIdle, purgeUploadUi } from './upload-queue.js';
-import { createAutoLock, AUTO_LOCK_CHOICES, loadLockSettings, saveLockSettings } from './auto-lock.js';
+import { createAutoLock, AUTO_LOCK_CHOICES } from './auto-lock.js';
+import { loadDeviceSettings, saveDeviceSettings, OTP_HISTORY_CHOICES } from './settings.js';
+import { writeClipboard, scheduleClipboardClear, normalizeOtpCode, otpClearDelayMs } from './clipboard.js';
+import {
+  computeExpiresAt, remainingMs, formatMmSs, validityState, relativeAge, addToHistory, pruneHistory, removeFromHistory, maskCode
+} from './otp.js';
 import { findDatesInText, extractTemplateFields, supportsOcrFill } from './ocr-fields.js';
 import {
   DEFAULT_PEOPLE, HOUSEHOLD_ID, DOC_TYPES, TYPE_BY_ID, DEFAULT_FOLDER_NAMES,
@@ -43,7 +48,11 @@ let isOcrIndexing = false;
 // Blobs en clair : tous les URL créés sont suivis pour être révoqués au verrouillage
 const blobUrls = new Set();
 let uiLocked = true;
-let sensitiveClipboard = false;
+// Réglages par appareil (localStorage)
+const settings = loadDeviceSettings(localStorage);
+// Effacement programmé du presse-papiers (dernière copie sensible)
+let clipboardJob = null;
+
 function createBlobUrl(blob) {
   const url = URL.createObjectURL(blob);
   blobUrls.add(url);
@@ -73,6 +82,12 @@ function initBackNavigationGuard() {
   window.history.pushState({ vaultGuard: 'active' }, '');
 
   window.addEventListener('popstate', () => {
+    const otpHistoryModal = document.getElementById('otp-history-modal');
+    if (otpHistoryModal && !otpHistoryModal.classList.contains('hidden')) {
+      closeOtpHistory();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
     const otpModal = document.getElementById('otp-modal');
     if (otpModal && !otpModal.classList.contains('hidden')) {
       closeOtpModal();
@@ -235,47 +250,272 @@ async function activateOtpPush() {
   }
 }
 
+// --- CODES 2FA : modale, copie, compte à rebours, historique en mémoire ---
+let displayedOtpExpiresAt = null;
+let displayedOtpReceivedAt = null;
+let displayedOtpState = null;
+let otpTicker = null;
+let otpHistory = [];
+const revealedOtpIds = new Map();
+
+function stopOtpTicker() {
+  if (otpTicker) clearInterval(otpTicker);
+  otpTicker = null;
+}
+
 function closeOtpModal() {
   document.getElementById('otp-modal')?.classList.add('hidden');
+  stopOtpTicker();
   displayedOtpCode = '';
+  displayedOtpExpiresAt = null;
+  displayedOtpReceivedAt = null;
+  displayedOtpState = null;
   document.getElementById('otp-code').textContent = '';
+  document.getElementById('otp-validity')?.classList.add('hidden');
+  document.getElementById('otp-age')?.classList.add('hidden');
+  document.getElementById('btn-copy-otp')?.classList.remove('dim');
 }
 
-async function copyOtp() {
-  const status = document.getElementById('otp-status');
-  try {
-    if (!displayedOtpCode || !navigator.clipboard) throw new Error('Presse-papiers indisponible');
-    await navigator.clipboard.writeText(displayedOtpCode);
-    sensitiveClipboard = true;
-    status.textContent = 'Copié !';
-  } catch (err) {
-    status.textContent = `Copie impossible : ${err.message}`;
-  }
+function selectOtpCodeText() {
+  const el = document.getElementById('otp-code');
+  if (!el) return;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
 }
+
+async function copyOtp({ auto = false } = {}) {
+  const status = document.getElementById('otp-status');
+  if (!displayedOtpCode) return;
+  const clearMs = otpClearDelayMs(settings.clipboardClearMs, displayedOtpExpiresAt);
+  const ok = await copyToClipboard(normalizeOtpCode(displayedOtpCode), null, '', true, { clearAfterMs: clearMs });
+  if (!ok) {
+    selectOtpCodeText();
+    status.textContent = 'Copie impossible : le code est sélectionné, copiez-le manuellement.';
+    return;
+  }
+  status.textContent = `Copié ✓ — effacement dans ${Math.round(clearMs / 1000)} s`;
+  if (!auto && settings.closeOtpAfterCopy) setTimeout(closeOtpModal, 1500);
+}
+
+// Met à jour la barre, le décompte et l'alerte. Le texte annoncé (aria-live) ne change qu'à chaque changement d'état.
+function updateOtpValidity() {
+  const now = Date.now();
+  if (displayedOtpExpiresAt === null) {
+    const age = document.getElementById('otp-age');
+    if (age && displayedOtpReceivedAt) age.textContent = relativeAge(displayedOtpReceivedAt, now);
+    return;
+  }
+  const validity = document.getElementById('otp-validity');
+  const state = validityState(displayedOtpExpiresAt, now);
+  const left = remainingMs(displayedOtpExpiresAt, now);
+  const total = Math.max(1, displayedOtpExpiresAt - displayedOtpReceivedAt);
+  const pct = Math.round((left / total) * 100);
+  document.getElementById('otp-countdown').textContent = formatMmSs(left);
+  document.getElementById('otp-progress-fill').style.width = `${pct}%`;
+  document.getElementById('otp-progress').setAttribute('aria-valuenow', String(pct));
+  validity.classList.toggle('warn', state !== 'valid');
+  if (state !== displayedOtpState) {
+    displayedOtpState = state;
+    document.getElementById('otp-expiry-text').textContent =
+      state === 'expired' ? 'Code probablement expiré' : state === 'warn' ? '⚠ Expire dans moins de 30 s' : '';
+    document.getElementById('btn-copy-otp').classList.toggle('dim', state === 'expired');
+  }
+  if (state === 'expired') stopOtpTicker();
+}
+
+function showOtpModal(otp) {
+  displayedOtpCode = otp.code;
+  displayedOtpReceivedAt = Number.isFinite(otp.receivedAt) ? Math.min(otp.receivedAt, Date.now()) : Date.now();
+  displayedOtpExpiresAt = computeExpiresAt(otp);
+  displayedOtpState = null;
+  document.getElementById('otp-institution').textContent = otp.institution;
+  const sender = document.getElementById('otp-sender');
+  sender.textContent = typeof otp.senderEmail === 'string' ? otp.senderEmail : '';
+  sender.classList.toggle('hidden', !sender.textContent);
+  document.getElementById('otp-account').textContent = `📬 ${otp.recipientAccount}`;
+  document.getElementById('otp-time').textContent = new Date(otp.timestamp).toLocaleString('fr-FR');
+  document.getElementById('otp-code').textContent = otp.code.replace(/(\d{3})(?=\d)/g, '$1 ');
+  document.getElementById('otp-status').textContent = '';
+  document.getElementById('otp-expiry-text').textContent = '';
+  document.getElementById('btn-copy-otp').classList.remove('dim');
+  document.getElementById('otp-validity').classList.toggle('hidden', displayedOtpExpiresAt === null);
+  document.getElementById('otp-age').classList.toggle('hidden', displayedOtpExpiresAt !== null);
+  document.getElementById('otp-close-after-copy').checked = settings.closeOtpAfterCopy;
+  document.getElementById('otp-modal').classList.remove('hidden');
+  stopOtpTicker();
+  updateOtpValidity();
+  otpTicker = setInterval(updateOtpValidity, 1000);
+}
+
+function recordOtp(otp) {
+  if (!settings.otpHistoryMinutes) return;
+  const receivedAt = Number.isFinite(otp.receivedAt) ? Math.min(otp.receivedAt, Date.now()) : Date.now();
+  otpHistory = addToHistory(otpHistory, {
+    id: crypto.randomUUID?.() || String(Math.random()),
+    code: otp.code,
+    institution: otp.institution,
+    sender: typeof otp.senderEmail === 'string' ? otp.senderEmail : '',
+    mailbox: otp.recipientAccount,
+    receivedAt,
+    expiresAt: computeExpiresAt(otp)
+  }, { retentionMinutes: settings.otpHistoryMinutes });
+  renderOtpHistory();
+}
+
+function otpEntryStatus(entry, now = Date.now()) {
+  if (entry.expiresAt === null) return 'Durée de validité inconnue';
+  return validityState(entry.expiresAt, now) === 'expired' ? '✖ Expiré' : '✔ Valide';
+}
+
+function clearOtpHistory() {
+  otpHistory = [];
+  revealedOtpIds.forEach((timer) => clearTimeout(timer));
+  revealedOtpIds.clear();
+  renderOtpHistory();
+}
+
+function revealOtpEntry(id) {
+  clearTimeout(revealedOtpIds.get(id));
+  revealedOtpIds.set(id, setTimeout(() => { revealedOtpIds.delete(id); renderOtpHistory(); }, settings.remaskMs));
+  renderOtpHistory();
+}
+
+function maskOtpEntry(id) {
+  clearTimeout(revealedOtpIds.get(id));
+  revealedOtpIds.delete(id);
+  renderOtpHistory();
+}
+
+function renderOtpHistory() {
+  const list = document.getElementById('otp-history-list');
+  if (!list) return;
+  otpHistory = pruneHistory(otpHistory, { retentionMinutes: settings.otpHistoryMinutes });
+  list.replaceChildren();
+  if (otpHistory.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'otp-history-empty';
+    empty.textContent = settings.otpHistoryMinutes ? 'Aucun code reçu récemment.' : 'Historique désactivé.';
+    list.appendChild(empty);
+    return;
+  }
+  const now = Date.now();
+  otpHistory.forEach((entry) => {
+    const revealed = revealedOtpIds.has(entry.id);
+    const item = document.createElement('div');
+    item.className = 'otp-history-item';
+    const head = document.createElement('div');
+    head.className = 'otp-history-head';
+    const name = document.createElement('span');
+    name.textContent = entry.institution;
+    const status = document.createElement('span');
+    status.className = 'otp-h-status';
+    status.dataset.id = entry.id;
+    status.textContent = otpEntryStatus(entry, now);
+    head.append(name, status);
+    const meta = document.createElement('div');
+    meta.className = 'otp-history-meta';
+    meta.textContent = `${entry.sender ? `${entry.sender} · ` : ''}${entry.mailbox} · ${relativeAge(entry.receivedAt, now)}`;
+    const code = document.createElement('div');
+    code.className = 'otp-history-code';
+    code.textContent = revealed ? entry.code.replace(/(\d{3})(?=\d)/g, '$1 ') : maskCode(entry.code);
+    const actions = document.createElement('div');
+    actions.className = 'otp-history-actions';
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'icon-btn';
+    toggle.textContent = revealed ? 'Masquer' : 'Afficher';
+    toggle.onclick = () => (revealed ? maskOtpEntry(entry.id) : revealOtpEntry(entry.id));
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'icon-btn';
+    copy.textContent = 'Copier';
+    copy.onclick = async () => {
+      const ms = otpClearDelayMs(settings.clipboardClearMs, entry.expiresAt);
+      const ok = await copyToClipboard(normalizeOtpCode(entry.code), null, '', true, { clearAfterMs: ms });
+      copy.textContent = ok ? 'Copié ✓' : 'Échec';
+      setTimeout(() => { copy.textContent = 'Copier'; }, 1500);
+    };
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'icon-btn danger';
+    del.textContent = 'Supprimer';
+    del.onclick = () => {
+      clearTimeout(revealedOtpIds.get(entry.id));
+      revealedOtpIds.delete(entry.id);
+      otpHistory = removeFromHistory(otpHistory, entry.id);
+      renderOtpHistory();
+    };
+    actions.append(toggle, copy, del);
+    item.append(head, meta, code, actions);
+    list.appendChild(item);
+  });
+}
+
+function openOtpHistory() {
+  const select = document.getElementById('otp-history-retention');
+  if (select && !select.options.length) {
+    OTP_HISTORY_CHOICES.forEach(({ minutes, label }) => select.add(new Option(label, String(minutes))));
+    select.addEventListener('change', () => {
+      Object.assign(settings, saveDeviceSettings(localStorage, { otpHistoryMinutes: select.value }));
+      renderOtpHistory();
+    });
+  }
+  if (select) select.value = String(settings.otpHistoryMinutes);
+  renderOtpHistory();
+  document.getElementById('otp-history-modal').classList.remove('hidden');
+}
+
+function closeOtpHistory() {
+  document.getElementById('otp-history-modal')?.classList.add('hidden');
+  revealedOtpIds.forEach((timer) => clearTimeout(timer));
+  revealedOtpIds.clear();
+}
+
+document.getElementById('btn-otp-history')?.addEventListener('click', openOtpHistory);
+document.getElementById('btn-close-otp-history')?.addEventListener('click', closeOtpHistory);
+document.getElementById('btn-otp-history-clear')?.addEventListener('click', clearOtpHistory);
+// Purge périodique (durée de conservation) et mise à jour des statuts sans réannoncer toute la liste
+setInterval(() => {
+  const before = otpHistory.length;
+  otpHistory = pruneHistory(otpHistory, { retentionMinutes: settings.otpHistoryMinutes });
+  if (otpHistory.length !== before) renderOtpHistory();
+  document.querySelectorAll('#otp-history-list .otp-h-status').forEach((el) => {
+    const entry = otpHistory.find((e) => e.id === el.dataset.id);
+    if (entry) el.textContent = otpEntryStatus(entry);
+  });
+}, 15000);
+window.addEventListener('pagehide', clearOtpHistory);
 
 document.getElementById('btn-close-otp')?.addEventListener('click', closeOtpModal);
-document.getElementById('btn-copy-otp')?.addEventListener('click', copyOtp);
+document.getElementById('btn-copy-otp')?.addEventListener('click', () => copyOtp());
+document.getElementById('otp-code')?.addEventListener('click', () => copyOtp());
+document.getElementById('otp-code')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copyOtp(); }
+});
+document.getElementById('otp-close-after-copy')?.addEventListener('change', (e) => {
+  Object.assign(settings, saveDeviceSettings(localStorage, { closeOtpAfterCopy: e.target.checked }));
+});
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (event) => {
     const { type, id, otp } = event.data || {};
-    if (type !== 'VAULT_OTP_OPEN' || typeof id !== 'string' || !otp ||
+    if ((type !== 'VAULT_OTP_OPEN' && type !== 'VAULT_OTP_RECEIVED') || !otp ||
         !/^\d{4,8}$/.test(otp.code) || typeof otp.institution !== 'string' ||
         typeof otp.recipientAccount !== 'string' || !Number.isFinite(otp.timestamp)) return;
+    if (type === 'VAULT_OTP_RECEIVED') {
+      recordOtp(otp);
+      return;
+    }
+    if (typeof id !== 'string') return;
     event.source?.postMessage({ type: 'VAULT_OTP_ACK', id });
     if (displayedOtpId === id) return;
     displayedOtpId = id;
-    displayedOtpCode = otp.code;
-    document.getElementById('otp-institution').textContent = otp.institution;
-    const sender = document.getElementById('otp-sender');
-    sender.textContent = typeof otp.senderEmail === 'string' ? otp.senderEmail : '';
-    sender.classList.toggle('hidden', !sender.textContent);
-    document.getElementById('otp-account').textContent = `📬 ${otp.recipientAccount}`;
-    document.getElementById('otp-time').textContent = new Date(otp.timestamp).toLocaleString('fr-FR');
-    document.getElementById('otp-code').textContent = otp.code.replace(/(\d{3})(?=\d)/g, '$1 ');
-    document.getElementById('otp-status').textContent = '';
-    document.getElementById('otp-modal').classList.remove('hidden');
-    copyOtp();
+    recordOtp(otp);
+    showOtpModal(otp);
+    copyOtp({ auto: true });
   });
 }
 
@@ -1562,7 +1802,6 @@ const LOCK_MESSAGES = {
 const SYSTEM_PROMPT_GRACE_MS = 120000;
 const tabId = crypto.randomUUID?.() || String(Math.random());
 const lockChannel = 'BroadcastChannel' in window ? new BroadcastChannel('vault-lock') : null;
-const lockSettings = loadLockSettings(localStorage);
 let pendingKeyPurge = false;
 
 function isMediaPlaying() {
@@ -1602,7 +1841,7 @@ function hideLockWarning() {
 }
 
 const autoLock = createAutoLock({
-  getTimeoutMs: () => lockSettings.autoLockMs,
+  getTimeoutMs: () => settings.autoLockMs,
   isBusy: isLockExempt,
   onLock: (reason) => lockNow(reason),
   onCover: setPrivacyCover,
@@ -1629,6 +1868,8 @@ function purgeSensitiveUi() {
 
   closeNotifPermModal();
   closeOtpModal();
+  closeOtpHistory();
+  clearOtpHistory();
   closeOpenModal();
   closeViewNoteModal();
   closeEditNoteModal();
@@ -1664,10 +1905,7 @@ function purgeSensitiveUi() {
 }
 
 function clearClipboardBestEffort() {
-  if (!sensitiveClipboard || !navigator.clipboard) return;
-  const attempt = () => navigator.clipboard.writeText('').then(() => { sensitiveClipboard = false; }, () => {});
-  if (document.hasFocus()) attempt();
-  else window.addEventListener('focus', () => { if (sensitiveClipboard) attempt(); }, { once: true });
+  clipboardJob?.flush();
 }
 
 // Efface la clé et les données en mémoire (reporté si un envoi est en cours)
@@ -1729,7 +1967,7 @@ document.getElementById('btn-autolock-stay')?.addEventListener('click', () => au
 // Option PC : flou quand la fenêtre perd le focus
 const hasFinePointer = window.matchMedia?.('(pointer: fine)').matches;
 window.addEventListener('blur', () => {
-  if (lockSettings.blurOnFocusLoss && hasFinePointer && !uiLocked && document.visibilityState === 'visible') {
+  if (settings.blurOnFocusLoss && hasFinePointer && !uiLocked && document.visibilityState === 'visible') {
     document.body.classList.add('focus-blur');
   }
 });
@@ -1745,16 +1983,16 @@ function initLockSettingsUi() {
       opt.textContent = label;
       select.appendChild(opt);
     });
-    select.value = String(lockSettings.autoLockMs);
+    select.value = String(settings.autoLockMs);
     select.addEventListener('change', () => {
-      Object.assign(lockSettings, saveLockSettings(localStorage, { ...lockSettings, autoLockMs: select.value }));
+      Object.assign(settings, saveDeviceSettings(localStorage, { autoLockMs: select.value }));
       autoLock.keepAlive();
     });
   }
   if (blurBox) {
-    blurBox.checked = lockSettings.blurOnFocusLoss;
+    blurBox.checked = settings.blurOnFocusLoss;
     blurBox.addEventListener('change', () => {
-      Object.assign(lockSettings, saveLockSettings(localStorage, { ...lockSettings, blurOnFocusLoss: blurBox.checked }));
+      Object.assign(settings, saveDeviceSettings(localStorage, { blurOnFocusLoss: blurBox.checked }));
       if (!blurBox.checked) document.body.classList.remove('focus-blur');
     });
   }
@@ -2680,29 +2918,23 @@ async function deleteFileProtected(fileMeta) {
 }
 
 // --- NOTES SÉCURISÉES & COFFRE À SECRETS ---
-let clipboardClearTimeout = null;
-
-async function copyToClipboard(text, btnEl, feedback = '✅', isSensitive = true) {
-  try {
-    await navigator.clipboard.writeText(text || '');
-    if (btnEl) {
-      const prevHtml = btnEl.innerHTML;
-      btnEl.textContent = feedback;
-      setTimeout(() => { btnEl.innerHTML = prevHtml; }, 1400);
-    }
-    if (isSensitive) {
-      sensitiveClipboard = true;
-      if (clipboardClearTimeout) clearTimeout(clipboardClearTimeout);
-      clipboardClearTimeout = setTimeout(async () => {
-        try {
-          if (document.hasFocus()) {
-            await navigator.clipboard.writeText('');
-            sensitiveClipboard = false;
-          }
-        } catch (_) {}
-      }, 30000);
-    }
-  } catch (_) {}
+// Module de copie commun (fiches, modale 2FA) : copie avec repli, puis effacement programmé
+async function copyToClipboard(text, btnEl, feedback = '✅', isSensitive = true, { clearAfterMs } = {}) {
+  const value = text || '';
+  const method = await writeClipboard(value);
+  if (!method) return false;
+  if (btnEl) {
+    const prevHtml = btnEl.innerHTML;
+    btnEl.textContent = feedback;
+    setTimeout(() => { btnEl.innerHTML = prevHtml; }, 1400);
+  }
+  if (isSensitive) {
+    clipboardJob?.cancel();
+    clipboardJob = scheduleClipboardClear(value, clearAfterMs ?? settings.clipboardClearMs, {
+      onDone: () => { clipboardJob = null; }
+    });
+  }
+  return true;
 }
 
 // --- SYSTÈME DE NOTIFICATION MASQUÉE AVEC COPIE PAR LIGNE (STYLE DASHLANE) ---

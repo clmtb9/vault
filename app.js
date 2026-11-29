@@ -1650,32 +1650,35 @@ async function sendNoteToQuickNotification(noteItem) {
   }
 
   try {
-    const bodyLines = filledSecrets.map(s => `${s.label} : ${s.preview}`).join('\n');
-    const actions = filledSecrets.slice(0, 2).map(s => ({
-      action: `copy_${s.index}`,
-      title: `Copier ${s.label}`
-    }));
-
     const reg = await ensureServiceWorkerRegistration();
     if (reg && typeof reg.showNotification === 'function') {
-      await reg.showNotification(`🔒 ${noteItem.name}`, {
-        body: bodyLines,
-        tag: `vault-quick-${noteItem.id}`,
-        renotify: true,
-        silent: false,
-        requireInteraction: false,
-        data: { entryId: noteItem.id },
-        actions
-      });
+      // Une notification par champ (libellé + valeur masquée + bouton Copier), comme Dashlane.
+      // Envoi dans l'ordre inverse car Android affiche la plus récente en haut.
+      const ordered = [...filledSecrets].reverse();
+      for (let i = 0; i < ordered.length; i++) {
+        const s = ordered[i];
+        await reg.showNotification(`${noteItem.name} · ${s.label}`, {
+          body: s.preview,
+          tag: `vault-quick-${noteItem.id}-${s.index}`,
+          renotify: true,
+          silent: i !== ordered.length - 1,
+          requireInteraction: false,
+          data: { entryId: noteItem.id, fieldIndex: s.index },
+          actions: [{ action: `copy_${s.index}`, title: 'Copier' }]
+        });
+      }
 
-      // Auto-fermeture de la notification téléphone après 60 secondes
+      // Auto-fermeture des notifications après 60 secondes
       setTimeout(async () => {
         try {
-          const notifs = await reg.getNotifications({ tag: `vault-quick-${noteItem.id}` });
-          notifs.forEach(n => n.close());
+          const notifs = await reg.getNotifications();
+          notifs
+            .filter(n => n.data && n.data.entryId === noteItem.id && String(n.tag || '').startsWith('vault-quick-'))
+            .forEach(n => n.close());
         } catch (_) {}
       }, 60000);
     } else {
+      const bodyLines = filledSecrets.map(s => `${s.label} : ${s.preview}`).join('\n');
       // Fallback navigateur desktop sans Service Worker
       const n = new Notification(`🔒 ${noteItem.name}`, {
         body: bodyLines,

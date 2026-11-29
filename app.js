@@ -1661,7 +1661,8 @@ async function sendNoteToQuickNotification(noteItem) {
           body: s.preview,
           tag: `vault-quick-${noteItem.id}-${s.index}`,
           renotify: true,
-          silent: i !== ordered.length - 1,
+          silent: true,
+          vibrate: [],
           requireInteraction: false,
           data: { entryId: noteItem.id, fieldIndex: s.index },
           actions: [{ action: `copy_${s.index}`, title: 'Copier' }]
@@ -1685,7 +1686,7 @@ async function sendNoteToQuickNotification(noteItem) {
       const n = new Notification(`🔒 ${noteItem.name}`, {
         body: bodyLines,
         tag: `vault-quick-${noteItem.id}`,
-        silent: false
+        silent: true
       });
       setTimeout(() => n.close(), 60000);
     }

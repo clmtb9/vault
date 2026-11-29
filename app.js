@@ -1530,10 +1530,7 @@ function requestNotificationPermissionCompat() {
     };
     const timer = setTimeout(() => finish(Notification.permission || 'default'), 3500);
     try {
-      const res = Notification.requestPermission((cbPerm) => {
-        clearTimeout(timer);
-        finish(cbPerm);
-      });
+      const res = Notification.requestPermission();
       if (res && typeof res.then === 'function') {
         res.then((p) => {
           clearTimeout(timer);
@@ -1541,6 +1538,11 @@ function requestNotificationPermissionCompat() {
         }).catch(() => {
           clearTimeout(timer);
           finish(Notification.permission || 'denied');
+        });
+      } else {
+        Notification.requestPermission((cbPerm) => {
+          clearTimeout(timer);
+          finish(cbPerm);
         });
       }
     } catch (_) {

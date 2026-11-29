@@ -1493,14 +1493,21 @@ function formatDashlaneFieldValue(sec, revealed) {
   return raw;
 }
 
+function cleanTemplateTypeLabel(tpl) {
+  if (!tpl) return 'NOTE SÉCURISÉE';
+  const raw = tpl.title || (tpl.label || '').replace(/^[^\p{L}\p{N}]+/u, '').trim() || 'Note sécurisée';
+  return raw.toUpperCase();
+}
+
 function openViewNoteModal(noteItem) {
   const tpl = NOTE_TEMPLATES.find(t => t.id === noteItem.templateId) || NOTE_TEMPLATES.find(t => t.id === 'libre');
   const bannerColor = noteItem.color || tpl?.color || '#0e6472';
   const bannerIcon = tpl?.icon || ((noteItem.secrets && noteItem.secrets.length > 0) ? '🔐' : '🗒️');
-  const rawCategory = tpl?.category || 'Note sécurisée';
-  const catParts = rawCategory.split('•').map(s => s.trim()).filter(Boolean);
-  const topCategoryLabel = (catParts[0] || 'Note sécurisée').toUpperCase();
-  const elementTypeLabel = (catParts[1] || tpl?.title || catParts[0] || 'Note sécurisée').toUpperCase();
+
+  // 1 = Catégorie principale en haut de la modale (ex: MOYEN DE PAIEMENT)
+  const topCategoryLabel = (tpl?.category || 'Note sécurisée').toUpperCase();
+  // 2 = Type d'élément dans le bandeau de couleur (ex: COMPTE BANCAIRE (RIB / IBAN), CARTE BANCAIRE...)
+  const elementTypeLabel = cleanTemplateTypeLabel(tpl);
 
   const titleEl = document.getElementById('view-note-title');
   if (titleEl) titleEl.textContent = topCategoryLabel;

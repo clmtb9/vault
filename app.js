@@ -55,7 +55,15 @@ function initBackNavigationGuard() {
       return;
     }
 
-    // 2. Modale d'édition de note ouverte -> fermer la modale d'édition
+    // 2. Modale d'autorisation des notifications ouverte -> fermer
+    const notifPermModal = document.getElementById('notif-perm-modal');
+    if (notifPermModal && !notifPermModal.classList.contains('hidden')) {
+      closeNotifPermModal();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+
+    // 3. Modale d'édition de note ouverte -> fermer la modale d'édition
     const editNoteModal = document.getElementById('edit-note-modal');
     if (editNoteModal && !editNoteModal.classList.contains('hidden')) {
       closeEditNoteModal();
@@ -760,6 +768,7 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
     status.textContent = '';
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
+    maybePromptNotificationPermissionOnFirstLaunch();
   } catch (err) {
     status.textContent = 'Erreur : ' + err.message;
   } finally {
@@ -786,6 +795,7 @@ async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
     status.textContent = '';
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
+    maybePromptNotificationPermissionOnFirstLaunch();
   } catch (e) {
     if (silentOnFail) {
       status.textContent = '';
@@ -1472,6 +1482,73 @@ async function ensureServiceWorkerRegistration() {
   return reg;
 }
 
+const NOTIF_PROMPTED_STORAGE_KEY = 'vault_notif_prompted_v1';
+let pendingNotificationNote = null;
+
+function closeNotifPermModal() {
+  document.getElementById('notif-perm-modal')?.classList.add('hidden');
+  pendingNotificationNote = null;
+}
+
+function openNotifPermModal(noteToSendAfter = null) {
+  const modal = document.getElementById('notif-perm-modal');
+  const deniedHelp = document.getElementById('notif-perm-denied-help');
+  const grantBtn = document.getElementById('btn-grant-notif-perm');
+  const skipBtn = document.getElementById('btn-skip-notif-perm');
+  if (!modal) return;
+
+  pendingNotificationNote = noteToSendAfter;
+  const isDenied = ('Notification' in window) && Notification.permission === 'denied';
+  if (isDenied) {
+    deniedHelp?.classList.remove('hidden');
+    grantBtn?.classList.add('hidden');
+    if (skipBtn) skipBtn.textContent = 'Fermer';
+  } else {
+    deniedHelp?.classList.add('hidden');
+    grantBtn?.classList.remove('hidden');
+    if (skipBtn) skipBtn.textContent = 'Plus tard';
+  }
+
+  modal.classList.remove('hidden');
+}
+
+function maybePromptNotificationPermissionOnFirstLaunch() {
+  if (window.VaultNativeShell && typeof window.VaultNativeShell.showMaskedCopyNotification === 'function') return;
+  if (!('Notification' in window)) return;
+  if (Notification.permission === 'default' && !localStorage.getItem(NOTIF_PROMPTED_STORAGE_KEY)) {
+    openNotifPermModal(null);
+  }
+}
+
+document.getElementById('btn-close-notif-perm')?.addEventListener('click', () => {
+  localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1');
+  closeNotifPermModal();
+});
+document.getElementById('btn-skip-notif-perm')?.addEventListener('click', () => {
+  localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1');
+  closeNotifPermModal();
+});
+document.getElementById('btn-grant-notif-perm')?.addEventListener('click', async () => {
+  localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1');
+  const noteToSend = pendingNotificationNote;
+  if (!('Notification' in window)) {
+    closeNotifPermModal();
+    return;
+  }
+  const perm = await Notification.requestPermission();
+  if (perm === 'granted') {
+    closeNotifPermModal();
+    if (noteToSend) {
+      await sendNoteToQuickNotification(noteToSend);
+    } else {
+      const status = document.getElementById('vault-status');
+      if (status) status.textContent = '🔔 Notifications autorisées sur cet appareil.';
+    }
+  } else {
+    openNotifPermModal(noteToSend);
+  }
+});
+
 async function sendNoteToQuickNotification(noteItem) {
   const status = document.getElementById('vault-status');
   const filledSecrets = (Array.isArray(noteItem.secrets) ? noteItem.secrets : [])
@@ -1506,15 +1583,8 @@ async function sendNoteToQuickNotification(noteItem) {
     return;
   }
 
-  let perm = Notification.permission;
-  if (perm === 'default') {
-    perm = await Notification.requestPermission();
-  }
-
-  if (perm !== 'granted') {
-    const msg = 'Autorisation de notification refusée. Activez les notifications dans les paramètres de votre téléphone ou navigateur.';
-    if (status) status.textContent = '⚠️ ' + msg;
-    alert(msg);
+  if (Notification.permission !== 'granted') {
+    openNotifPermModal(noteItem);
     return;
   }
 
@@ -2304,7 +2374,8 @@ document.getElementById('btn-close-edit-note')?.addEventListener('click', closeE
   { id: 'open-modal', close: closeOpenModal },
   { id: 'view-note-modal', close: closeViewNoteModal },
   { id: 'edit-file-modal', close: () => document.getElementById('edit-file-modal')?.classList.add('hidden') },
-  { id: 'edit-note-modal', close: closeEditNoteModal }
+  { id: 'edit-note-modal', close: closeEditNoteModal },
+  { id: 'notif-perm-modal', close: () => { localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1'); closeNotifPermModal(); } }
 ].forEach(({ id, close }) => {
   const backdrop = document.getElementById(id);
   backdrop?.addEventListener('click', (e) => {

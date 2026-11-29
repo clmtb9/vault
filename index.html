@@ -741,6 +741,27 @@
     </div>
   </div>
 
+  <!-- MODALE 5 : DEMANDE D'AUTORISATION DES NOTIFICATIONS -->
+  <div id="notif-perm-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 420px; text-align: center;">
+      <div class="modal-header">
+        <h2 style="margin:0; font-size:16px;">Autoriser les notifications</h2>
+        <button id="btn-close-notif-perm" class="icon-btn">✕</button>
+      </div>
+      <div class="lock-icon" style="margin: 4px auto 14px;">🔔</div>
+      <p id="notif-perm-desc" class="subtitle" style="margin-bottom: 16px;">
+        Activez les notifications pour envoyer vos champs masqués (<code>************6005</code>, <code>***</code>) directement sur votre téléphone et les copier en un geste.
+      </p>
+      <div id="notif-perm-denied-help" class="hidden" style="font-size: 13px; color: var(--danger); background: var(--danger-bg); padding: 10px 12px; border-radius: 9px; margin-bottom: 14px; text-align: left;">
+        Les notifications sont actuellement bloquées. Ouvrez les paramètres de votre navigateur ou de votre téléphone (Applications → Vault / Navigateur → Notifications) pour les autoriser.
+      </div>
+      <div class="modal-actions">
+        <button id="btn-grant-notif-perm" class="primary full-width">🔔 Autoriser les notifications</button>
+        <button id="btn-skip-notif-perm" class="full-width">Plus tard</button>
+      </div>
+    </div>
+  </div>
+
   <!-- BARRE FLOTTANTE DE COPIE RAPIDE (NOTIFICATION ÉPHÉMÈRE DASHLANE) -->
   <div id="quick-fill-toast" class="quick-fill-toast hidden" role="region" aria-label="Copie rapide"></div>
 

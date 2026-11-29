@@ -30,6 +30,10 @@ let tesseractLib = null;
 let tesseractWorkerPromise = null;
 let isOcrIndexing = false;
 
+const ICON_COPY_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="13" height="15" rx="3"/><path d="M4 7v11a3 3 0 0 0 3 3h10"/></svg>`;
+const ICON_EDIT_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`;
+const ICON_EDIT_SMALL_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`;
+
 // Palette de couleurs style Dashlane (Notes sécurisées & Pièces d'identité)
 const DASHLANE_COLORS = [
   { id: 'teal', hex: '#0e6472', label: 'Bleu canard Dashlane' },
@@ -753,7 +757,9 @@ function renderFolders() {
     if (editable) {
       const editBtn = document.createElement('span');
       editBtn.className = 'pill-edit';
-      editBtn.textContent = '✎';
+      editBtn.innerHTML = ICON_EDIT_SMALL_SVG;
+      editBtn.style.display = 'inline-flex';
+      editBtn.style.alignItems = 'center';
       editBtn.onclick = async (e) => {
         e.stopPropagation();
         await editOrDeleteFolder(id);
@@ -976,7 +982,7 @@ function renderFiles() {
 
     const btnEdit = document.createElement('button');
     btnEdit.className = 'icon-btn';
-    btnEdit.textContent = '✎';
+    btnEdit.innerHTML = ICON_EDIT_SVG;
     btnEdit.title = isNote ? 'Modifier la note / les secrets' : 'Modifier nom, dossier ou tags';
     btnEdit.onclick = () => isNote ? openEditNoteModal(f) : openEditFileModal(f, false);
 
@@ -1230,13 +1236,13 @@ async function deleteFileProtected(fileMeta) {
 }
 
 // --- NOTES SÉCURISÉES & COFFRE À SECRETS ---
-async function copyToClipboard(text, btnEl, feedback = 'Copié !') {
+async function copyToClipboard(text, btnEl, feedback = '✅') {
   try {
     await navigator.clipboard.writeText(text || '');
     if (btnEl) {
-      const prev = btnEl.textContent;
+      const prevHtml = btnEl.innerHTML;
       btnEl.textContent = feedback;
-      setTimeout(() => { btnEl.textContent = prev; }, 1400);
+      setTimeout(() => { btnEl.innerHTML = prevHtml; }, 1400);
     }
   } catch (_) {}
 }
@@ -1400,7 +1406,7 @@ function openViewNoteModal(noteItem) {
 
         const btnCopy = document.createElement('button');
         btnCopy.className = 'icon-btn';
-        btnCopy.textContent = '📋';
+        btnCopy.innerHTML = ICON_COPY_SVG;
         btnCopy.title = `Copier ${sec.label || 'le champ'}`;
         btnCopy.onclick = () => copyToClipboard(sec.value, btnCopy, '✅');
         actions.appendChild(btnCopy);
@@ -1419,7 +1425,7 @@ function openViewNoteModal(noteItem) {
       bodyEl.innerHTML = renderLightMarkdown(noteItem.content);
       const copyBodyBtn = document.createElement('button');
       copyBodyBtn.className = 'icon-btn markdown-copy-btn';
-      copyBodyBtn.textContent = '📋';
+      copyBodyBtn.innerHTML = ICON_COPY_SVG;
       copyBodyBtn.title = 'Copier le texte de la note';
       copyBodyBtn.onclick = () => copyToClipboard(noteItem.content, copyBodyBtn, '✅');
       bodyEl.appendChild(copyBodyBtn);

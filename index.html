@@ -155,6 +155,17 @@
     .pill-edit:hover { opacity: 1; }
 
     .file-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+    .category-section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+    .category-header {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+      color: var(--text-muted); padding: 4px 2px 2px;
+      border-bottom: 1px solid var(--border);
+    }
+    .category-count {
+      font-size: 11px; font-weight: 500; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px;
+    }
     .file-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       padding: 12px 14px; background: var(--surface); border: 1px solid var(--border);

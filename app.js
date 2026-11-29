@@ -972,6 +972,71 @@ function getOcrMatchSnippet(text, terms) {
   return '';
 }
 
+const ITEM_CATEGORY_GROUPS = [
+  { id: 'identite', icon: '🪪', label: 'Pièces d’identité' },
+  { id: 'paiement', icon: '💳', label: 'Moyens de paiement' },
+  { id: 'identifiants', icon: '🔑', label: 'Identifiants' },
+  { id: 'perso', icon: '👤', label: 'Données personnelles' },
+  { id: 'wifi', icon: '📶', label: 'Wi-Fi & Réseaux' },
+  { id: 'notes', icon: '🗒️', label: 'Notes sécurisées' },
+  { id: 'fichiers', icon: '📎', label: 'Fichiers & Documents' }
+];
+
+function getItemGroupId(item) {
+  if (item?.kind !== 'note') return 'fichiers';
+  const tpl = NOTE_TEMPLATES.find(t => t.id === item.templateId);
+  return tpl?.group || 'notes';
+}
+
+function createItemRow(f, terms) {
+  const folder = vaultData.folders.find(fld => fld.id === f.folderId);
+  const isNote = f.kind === 'note';
+  const mime = isNote ? 'application/x-vault-note' : inferMimeType(f);
+  const row = document.createElement('div');
+  row.className = 'file-row';
+
+  const main = document.createElement('div');
+  main.className = 'file-main';
+  main.onclick = () => isNote ? openViewNoteModal(f) : openDocumentModal(f);
+
+  const tagsHtml = (f.tags || []).map(t => `<span class="tag-chip">#${t}</span>`).join('');
+  const filledSecretsCount = isNote
+    ? (f.secrets || []).filter(s => String(s.value || '').trim() !== '').length
+    : 0;
+  const subMeta = isNote
+    ? `• ${filledSecretsCount > 0 ? `${filledSecretsCount} champ(s)` : 'Note chiffrée'}`
+    : `• ${formatFileSize(f.size)}`;
+
+  const ocrBadgeHtml = (!isNote && f.ocrText)
+    ? `<span class="ocr-badge" title="Texte indexé pour la recherche OCR">🔎 OCR</span>`
+    : '';
+
+  const snippetText = (terms.length > 0 && !isNote && f.ocrText)
+    ? getOcrMatchSnippet(f.ocrText, terms)
+    : '';
+  const snippetHtml = snippetText
+    ? `<div class="ocr-snippet">🔎 « ${escapeHtml(snippetText)} »</div>`
+    : '';
+
+  main.innerHTML = `
+    <div class="file-badge">${getFileIcon(mime, f)}</div>
+    <div class="file-meta">
+      <div class="file-title">${f.name}</div>
+      <div class="file-sub">
+        <span>${f.date}</span>
+        <span>${subMeta}</span>
+        ${ocrBadgeHtml}
+        ${folder ? `<span class="tag-folder">📁 ${folder.name}</span>` : ''}
+        ${tagsHtml}
+      </div>
+      ${snippetHtml}
+    </div>
+  `;
+
+  row.appendChild(main);
+  return row;
+}
+
 function renderFiles() {
   const list = document.getElementById('file-list');
   if (!list) return;
@@ -1008,53 +1073,29 @@ function renderFiles() {
     return;
   }
 
-  filtered.forEach((f) => {
-    const folder = vaultData.folders.find(fld => fld.id === f.folderId);
-    const isNote = f.kind === 'note';
-    const mime = isNote ? 'application/x-vault-note' : inferMimeType(f);
-    const row = document.createElement('div');
-    row.className = 'file-row';
+  ITEM_CATEGORY_GROUPS.forEach((group) => {
+    const groupItems = filtered
+      .filter(item => getItemGroupId(item) === group.id)
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fr', { sensitivity: 'base' }));
 
-    const main = document.createElement('div');
-    main.className = 'file-main';
-    main.onclick = () => isNote ? openViewNoteModal(f) : openDocumentModal(f);
+    if (groupItems.length === 0) return;
 
-    const tagsHtml = (f.tags || []).map(t => `<span class="tag-chip">#${t}</span>`).join('');
-    const filledSecretsCount = isNote
-      ? (f.secrets || []).filter(s => String(s.value || '').trim() !== '').length
-      : 0;
-    const subMeta = isNote
-      ? `• ${filledSecretsCount > 0 ? `${filledSecretsCount} champ(s)` : 'Note chiffrée'}`
-      : `• ${formatFileSize(f.size)}`;
+    const section = document.createElement('div');
+    section.className = 'category-section';
 
-    const ocrBadgeHtml = (!isNote && f.ocrText)
-      ? `<span class="ocr-badge" title="Texte indexé pour la recherche OCR">🔎 OCR</span>`
-      : '';
-
-    const snippetText = (terms.length > 0 && !isNote && f.ocrText)
-      ? getOcrMatchSnippet(f.ocrText, terms)
-      : '';
-    const snippetHtml = snippetText
-      ? `<div class="ocr-snippet">🔎 « ${escapeHtml(snippetText)} »</div>`
-      : '';
-
-    main.innerHTML = `
-      <div class="file-badge">${getFileIcon(mime, f)}</div>
-      <div class="file-meta">
-        <div class="file-title">${f.name}</div>
-        <div class="file-sub">
-          <span>${f.date}</span>
-          <span>${subMeta}</span>
-          ${ocrBadgeHtml}
-          ${folder ? `<span class="tag-folder">📁 ${folder.name}</span>` : ''}
-          ${tagsHtml}
-        </div>
-        ${snippetHtml}
-      </div>
+    const header = document.createElement('div');
+    header.className = 'category-header';
+    header.innerHTML = `
+      <span>${group.icon} ${escapeHtml(group.label)}</span>
+      <span class="category-count">${groupItems.length}</span>
     `;
+    section.appendChild(header);
 
-    row.appendChild(main);
-    list.appendChild(row);
+    groupItems.forEach((f) => {
+      section.appendChild(createItemRow(f, terms));
+    });
+
+    list.appendChild(section);
   });
 }
 

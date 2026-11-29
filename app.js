@@ -30,168 +30,370 @@ let tesseractLib = null;
 let tesseractWorkerPromise = null;
 let isOcrIndexing = false;
 
-// Modèles pré-formatés de notes sécurisées (Sécurité sociale, CNI, CB, Passeport, RIB, Impôts, Mutuelle, Permis, Wi-Fi, Compte)
+// Palette de couleurs style Dashlane (Notes sécurisées & Pièces d'identité)
+const DASHLANE_COLORS = [
+  { id: 'teal', hex: '#0e6472', label: 'Bleu canard Dashlane' },
+  { id: 'green', hex: '#1b7f5c', label: 'Vert sécurité' },
+  { id: 'blue', hex: '#1e5bb8', label: 'Bleu officiel' },
+  { id: 'purple', hex: '#6a3ea1', label: 'Violet' },
+  { id: 'amber', hex: '#b86b11', label: 'Ambre' },
+  { id: 'red', hex: '#b33636', label: 'Rouge' },
+  { id: 'slate', hex: '#3d4852', label: 'Ardoise' }
+];
+
+// Modèles officiels calqués sur Dashlane (Identifiants, Notes sécurisées, Moyens de paiement, Données personnelles, Pièces d'identité, Wi-Fi)
 const NOTE_TEMPLATES = [
+  // 1. IDENTIFIANTS
+  {
+    id: 'login',
+    group: 'identifiants',
+    category: 'Identifiants • Compte & Mot de passe',
+    label: '🔑 Identifiant / Mot de passe',
+    icon: '🔑',
+    color: '#0e6472',
+    title: 'Identifiant',
+    tags: 'identifiant, compte',
+    fields: [
+      { label: 'Site Web (URL)', value: '', masked: false },
+      { label: 'Identifiant ou E-mail', value: '', masked: false, mono: true },
+      { label: 'Mot de passe', value: '', masked: true, mono: true },
+      { label: 'Identifiant secondaire', value: '', masked: false }
+    ],
+    content: ''
+  },
+  {
+    id: 'api_key',
+    group: 'identifiants',
+    category: 'Identifiants • Clé de récupération / 2FA',
+    label: '🛡️ Clé 2FA / Codes de secours',
+    icon: '🛡️',
+    color: '#0e6472',
+    title: 'Codes de secours / 2FA',
+    tags: 'identifiant, 2fa, securite',
+    fields: [
+      { label: 'Service / Compte', value: '', masked: false },
+      { label: 'Clé secrète TOTP / 2FA', value: '', masked: true, mono: true },
+      { label: 'Codes de récupération', value: '', masked: true, mono: true }
+    ],
+    content: ''
+  },
+
+  // 2. NOTES SÉCURISÉES
   {
     id: 'libre',
-    label: '🗒️ Note libre',
+    group: 'notes',
+    category: 'Note sécurisée',
+    label: '🗒️ Note sécurisée',
     icon: '🗒️',
+    color: '#0e6472',
     title: '',
-    tags: '',
-    fields: [{ label: '', value: '', masked: true }],
+    tags: 'note',
+    fields: [],
     content: ''
   },
   {
-    id: 'secu',
-    label: '🏥 Sécurité Sociale',
-    icon: '🏥',
-    title: 'Sécurité Sociale / Carte Vitale',
-    tags: 'sante, secu, administratif',
+    id: 'code_porte',
+    group: 'notes',
+    category: 'Note sécurisée • Codes & Digicodes',
+    label: '🔢 Digicode / Alarme / Coffre',
+    icon: '🔢',
+    color: '#3d4852',
+    title: 'Codes d’accès & Digicode',
+    tags: 'note, code, maison',
     fields: [
-      { label: 'N° Sécurité Sociale (NIR)', value: '', masked: false },
-      { label: 'Clé (2 chiffres)', value: '', masked: false },
-      { label: 'Caisse (CPAM / Régime)', value: '', masked: false },
-      { label: 'Mot de passe Ameli', value: '', masked: true },
-      { label: 'N° Carte Vitale', value: '', masked: false }
-    ],
-    content: '### Informations complémentaires\n- **Médecin traitant** : \n- **Centre de rattachement** : '
-  },
-  {
-    id: 'cni',
-    label: '🪪 Carte d’identité',
-    icon: '🪪',
-    title: 'Carte Nationale d’Identité (CNI)',
-    tags: 'identite, cni, officiel',
-    fields: [
-      { label: 'N° de carte (CNI)', value: '', masked: false },
-      { label: 'Nom & Prénom(s)', value: '', masked: false },
-      { label: 'Date & Lieu de naissance', value: '', masked: false },
-      { label: 'Date de délivrance', value: '', masked: false },
-      { label: 'Date d’expiration', value: '', masked: false },
-      { label: 'Autorité de délivrance', value: '', masked: false }
+      { label: 'Lieu / Porte', value: '', masked: false },
+      { label: 'Code / Digicode', value: '', masked: true, mono: true },
+      { label: 'Code Alarme', value: '', masked: true, mono: true }
     ],
     content: ''
   },
   {
-    id: 'passeport',
-    label: '🛂 Passeport',
-    icon: '🛂',
-    title: 'Passeport',
-    tags: 'identite, passeport, voyage',
+    id: 'licence',
+    group: 'notes',
+    category: 'Note sécurisée • Licence logicielle',
+    label: '💿 Clé de licence logicielle',
+    icon: '💿',
+    color: '#6a3ea1',
+    title: 'Licence logicielle',
+    tags: 'note, licence, logiciel',
     fields: [
-      { label: 'N° de Passeport', value: '', masked: false },
-      { label: 'Titulaire', value: '', masked: false },
-      { label: 'Nationalité', value: 'Française', masked: false },
-      { label: 'Date de délivrance', value: '', masked: false },
-      { label: 'Date d’expiration', value: '', masked: false },
-      { label: 'Autorité de délivrance', value: '', masked: false }
+      { label: 'Logiciel / Éditeur', value: '', masked: false },
+      { label: 'Clé de produit / Série', value: '', masked: true, mono: true },
+      { label: 'Compte associé', value: '', masked: false }
     ],
     content: ''
   },
+
+  // 3. MOYENS DE PAIEMENT
   {
     id: 'cb',
-    label: '💳 Carte Bancaire',
+    group: 'paiement',
+    category: 'Moyen de paiement • Carte bancaire',
+    label: '💳 Carte bancaire',
     icon: '💳',
-    title: 'Carte Bancaire',
+    color: '#0e6472',
+    title: 'Carte bancaire',
     tags: 'banque, cb, paiement',
     fields: [
-      { label: 'Numéro de carte (16 chiffres)', value: '', masked: true },
-      { label: 'Date d’expiration (MM/AA)', value: '', masked: false },
-      { label: 'Cryptogramme (CVV)', value: '', masked: true },
-      { label: 'Code PIN', value: '', masked: true },
-      { label: 'Titulaire / Banque', value: '', masked: false },
-      { label: 'N° Opposition urgence', value: '0 892 705 705', masked: false }
+      { label: 'Nom du titulaire', value: '', masked: false },
+      { label: 'Numéro de carte', value: '', masked: true, mono: true, format: 'card' },
+      { label: 'Code de sécurité (CVV)', value: '', masked: true, mono: true },
+      { label: 'Date d’expiration (MM/AA)', value: '', masked: false, mono: true },
+      { label: 'Code PIN', value: '', masked: true, mono: true },
+      { label: 'Banque émettrice', value: '', masked: false }
     ],
     content: ''
   },
   {
     id: 'rib',
-    label: '🏦 RIB / IBAN',
+    group: 'paiement',
+    category: 'Moyen de paiement • Compte bancaire (IBAN)',
+    label: '🏦 Compte bancaire (RIB / IBAN)',
     icon: '🏦',
-    title: 'RIB / Coordonnées Bancaires',
+    color: '#0e6472',
+    title: 'Compte bancaire (RIB / IBAN)',
     tags: 'banque, rib, iban',
     fields: [
-      { label: 'IBAN', value: '', masked: false },
-      { label: 'BIC / SWIFT', value: '', masked: false },
       { label: 'Titulaire du compte', value: '', masked: false },
-      { label: 'Banque / Domiciliation', value: '', masked: false },
-      { label: 'Identifiant client banque', value: '', masked: false },
-      { label: 'Code secret espace client', value: '', masked: true }
+      { label: 'IBAN', value: '', masked: false, mono: true, format: 'iban' },
+      { label: 'Code BIC / SWIFT', value: '', masked: false, mono: true },
+      { label: 'Nom de la banque', value: '', masked: false },
+      { label: 'Identifiant banque en ligne', value: '', masked: false, mono: true },
+      { label: 'Code secret banque en ligne', value: '', masked: true, mono: true }
+    ],
+    content: ''
+  },
+
+  // 4. DONNÉES PERSONNELLES
+  {
+    id: 'perso_contact',
+    group: 'perso',
+    category: 'Données personnelles • Coordonnées & État civil',
+    label: '👤 Profil & Coordonnées',
+    icon: '👤',
+    color: '#1e5bb8',
+    title: 'Coordonnées personnelles',
+    tags: 'perso, profil',
+    fields: [
+      { label: 'Prénom et Nom', value: '', masked: false },
+      { label: 'Date de naissance', value: '', masked: false },
+      { label: 'Lieu de naissance', value: '', masked: false },
+      { label: 'E-mail principal', value: '', masked: false },
+      { label: 'Téléphone mobile', value: '', masked: false, mono: true }
     ],
     content: ''
   },
   {
-    id: 'impots',
-    label: '🏛️ Impôts / Fiscal',
-    icon: '🏛️',
-    title: 'Impôts (impots.gouv.fr)',
-    tags: 'impots, fiscal, administratif',
+    id: 'perso_adresse',
+    group: 'perso',
+    category: 'Données personnelles • Adresse postale',
+    label: '🏠 Adresse & Domicile',
+    icon: '🏠',
+    color: '#1e5bb8',
+    title: 'Adresse postale',
+    tags: 'perso, adresse',
     fields: [
-      { label: 'Numéro fiscal (13 chiffres)', value: '', masked: false },
-      { label: 'Mot de passe impots.gouv', value: '', masked: true },
-      { label: 'N° d’accès en ligne (7 chiffres)', value: '', masked: false },
-      { label: 'Revenu Fiscal de Référence (RFR)', value: '', masked: false }
-    ],
-    content: ''
-  },
-  {
-    id: 'permis',
-    label: '🚗 Permis de conduire',
-    icon: '🚗',
-    title: 'Permis de conduire',
-    tags: 'identite, permis, auto',
-    fields: [
-      { label: 'N° de dossier (NEPH / 12 chiffres)', value: '', masked: false },
-      { label: 'N° de titre', value: '', masked: false },
-      { label: 'Catégories (ex: B, A2)', value: 'B', masked: false },
-      { label: 'Date de délivrance', value: '', masked: false },
-      { label: 'Date de fin de validité', value: '', masked: false },
-      { label: 'Code confidentiel Télépoints', value: '', masked: true }
+      { label: 'Destinataire / Nom', value: '', masked: false },
+      { label: 'Numéro et rue', value: '', masked: false },
+      { label: 'Complément (Bât, Étage, Appt)', value: '', masked: false },
+      { label: 'Code postal & Ville', value: '', masked: false },
+      { label: 'Pays', value: 'France', masked: false },
+      { label: 'Code porte / Interphone', value: '', masked: true, mono: true }
     ],
     content: ''
   },
   {
     id: 'mutuelle',
-    label: '🩺 Mutuelle Santé',
+    group: 'perso',
+    category: 'Données personnelles • Santé & Mutuelle',
+    label: '🩺 Mutuelle & Santé',
     icon: '🩺',
-    title: 'Mutuelle / Complémentaire Santé',
-    tags: 'sante, mutuelle',
+    color: '#1b7f5c',
+    title: 'Mutuelle Santé',
+    tags: 'sante, mutuelle, perso',
     fields: [
       { label: 'Organisme Mutuelle', value: '', masked: false },
-      { label: 'N° Adhérent / Contrat', value: '', masked: false },
-      { label: 'N° AMC (Tiers payant)', value: '', masked: false },
-      { label: 'Code télétransmission', value: '', masked: false },
-      { label: 'Mot de passe espace client', value: '', masked: true }
+      { label: 'N° Adhérent / Contrat', value: '', masked: false, mono: true },
+      { label: 'N° AMC (Tiers payant)', value: '', masked: false, mono: true },
+      { label: 'Groupe sanguin / Allergies', value: '', masked: false },
+      { label: 'Mot de passe espace client', value: '', masked: true, mono: true }
+    ],
+    content: ''
+  },
+
+  // 5. PIÈCES D'IDENTITÉ
+  {
+    id: 'cni',
+    group: 'identite',
+    category: 'Pièce d’identité • Carte d’identité',
+    label: '🪪 Carte d’identité',
+    icon: '🪪',
+    color: '#1e5bb8',
+    title: 'Carte d’identité',
+    tags: 'identite, cni',
+    fields: [
+      { label: 'Numéro d’identification', value: '', masked: false, mono: true },
+      { label: 'Prénom et nom', value: '', masked: false },
+      { label: 'Date de naissance (JJ/MM/AAAA)', value: '', masked: false },
+      { label: 'Date d’émission', value: '', masked: false },
+      { label: 'Date d’expiration', value: '', masked: false },
+      { label: 'Pays d’émission', value: 'France', masked: false }
     ],
     content: ''
   },
   {
+    id: 'passeport',
+    group: 'identite',
+    category: 'Pièce d’identité • Passeport',
+    label: '🛂 Passeport',
+    icon: '🛂',
+    color: '#1e5bb8',
+    title: 'Passeport',
+    tags: 'identite, passeport, voyage',
+    fields: [
+      { label: 'Numéro de passeport', value: '', masked: false, mono: true },
+      { label: 'Prénom et nom', value: '', masked: false },
+      { label: 'Date de naissance', value: '', masked: false },
+      { label: 'Lieu de naissance', value: '', masked: false },
+      { label: 'Date d’émission', value: '', masked: false },
+      { label: 'Date d’expiration', value: '', masked: false },
+      { label: 'Pays / Autorité d’émission', value: 'France', masked: false }
+    ],
+    content: ''
+  },
+  {
+    id: 'secu',
+    group: 'identite',
+    category: 'Pièce d’identité • Sécurité sociale',
+    label: '🏥 N° Sécurité sociale',
+    icon: '🏥',
+    color: '#1b7f5c',
+    title: 'Numéro de sécurité sociale',
+    tags: 'sante, secu, vitale',
+    fields: [
+      { label: 'Numéro de sécurité sociale', value: '', masked: false, mono: true, format: 'nir' },
+      { label: 'Clé (2 chiffres)', value: '', masked: false, mono: true },
+      { label: 'Prénom et nom', value: '', masked: false },
+      { label: 'Date de naissance', value: '', masked: false },
+      { label: 'Pays d’émission', value: 'France', masked: false },
+      { label: 'Caisse (CPAM / Régime)', value: '', masked: false },
+      { label: 'Mot de passe Ameli', value: '', masked: true, mono: true }
+    ],
+    content: ''
+  },
+  {
+    id: 'permis',
+    group: 'identite',
+    category: 'Pièce d’identité • Permis de conduire',
+    label: '🚗 Permis de conduire',
+    icon: '🚗',
+    color: '#6a3ea1',
+    title: 'Permis de conduire',
+    tags: 'identite, permis',
+    fields: [
+      { label: 'Numéro de permis', value: '', masked: false, mono: true },
+      { label: 'Prénom et nom', value: '', masked: false },
+      { label: 'Catégories (ex: B, A2)', value: 'B', masked: false },
+      { label: 'Date de naissance', value: '', masked: false },
+      { label: 'Date d’émission', value: '', masked: false },
+      { label: 'Date d’expiration', value: '', masked: false },
+      { label: 'Pays / État d’émission', value: 'France', masked: false }
+    ],
+    content: ''
+  },
+  {
+    id: 'impots',
+    group: 'identite',
+    category: 'Pièce d’identité • Numéro fiscal',
+    label: '🏛️ Numéro fiscal (Impôts)',
+    icon: '🏛️',
+    color: '#b86b11',
+    title: 'Numéro fiscal (Impôts)',
+    tags: 'impots, fiscal',
+    fields: [
+      { label: 'Numéro fiscal (13 chiffres)', value: '', masked: false, mono: true },
+      { label: 'Prénom et nom', value: '', masked: false },
+      { label: 'Mot de passe impots.gouv', value: '', masked: true, mono: true },
+      { label: 'Revenu Fiscal de Référence (RFR)', value: '', masked: false },
+      { label: 'Pays d’émission', value: 'France', masked: false }
+    ],
+    content: ''
+  },
+
+  // 6. WI-FI
+  {
     id: 'wifi',
-    label: '📶 Wi-Fi / Box',
+    group: 'wifi',
+    category: 'Wi-Fi • Réseau sans fil',
+    label: '📶 Réseau Wi-Fi',
     icon: '📶',
-    title: 'Accès Wi-Fi & Box Internet',
-    tags: 'wifi, maison, reseau',
+    color: '#3d4852',
+    title: 'Réseau Wi-Fi',
+    tags: 'wifi, reseau',
     fields: [
       { label: 'Nom du réseau (SSID)', value: '', masked: false },
-      { label: 'Clé / Mot de passe Wi-Fi', value: '', masked: true },
-      { label: 'Mot de passe Admin Box (192.168.1.1)', value: '', masked: true },
+      { label: 'Mot de passe Wi-Fi', value: '', masked: true, mono: true },
+      { label: 'Sécurité (WPA2 / WPA3)', value: 'WPA2/WPA3', masked: false }
+    ],
+    content: ''
+  },
+  {
+    id: 'box_internet',
+    group: 'wifi',
+    category: 'Wi-Fi • Box Internet & Routeur',
+    label: '🌐 Box Internet / Routeur Admin',
+    icon: '🌐',
+    color: '#3d4852',
+    title: 'Box Internet / Routeur',
+    tags: 'wifi, box, routeur',
+    fields: [
+      { label: 'Nom du réseau (SSID)', value: '', masked: false },
+      { label: 'Clé Wi-Fi', value: '', masked: true, mono: true },
+      { label: 'Interface Admin (ex: 192.168.1.1)', value: '192.168.1.1', masked: false, mono: true },
+      { label: 'Mot de passe Admin Box', value: '', masked: true, mono: true },
       { label: 'Opérateur / N° Ligne', value: '', masked: false }
     ],
     content: ''
+  }
+];
+
+// Structure hiérarchique du menu "+ Ajouter"
+const ADD_MENU_CATEGORIES = [
+  {
+    id: 'identifiants',
+    icon: '🔑',
+    label: 'Identifiants',
+    templates: ['login', 'api_key']
   },
   {
-    id: 'login',
-    label: '🔑 Mot de passe / Clé',
-    icon: '🔑',
-    title: 'Accès & Codes de récupération',
-    tags: 'compte, secret',
-    fields: [
-      { label: 'Site ou Service', value: '', masked: false },
-      { label: 'Identifiant / E-mail', value: '', masked: false },
-      { label: 'Mot de passe', value: '', masked: true },
-      { label: 'Clé 2FA / Code de secours', value: '', masked: true }
-    ],
-    content: ''
+    id: 'notes',
+    icon: '🗒️',
+    label: 'Notes sécurisées',
+    templates: ['libre', 'code_porte', 'licence']
+  },
+  {
+    id: 'paiement',
+    icon: '💳',
+    label: 'Moyens de paiement',
+    templates: ['cb', 'rib']
+  },
+  {
+    id: 'perso',
+    icon: '👤',
+    label: 'Données personnelles',
+    templates: ['perso_contact', 'perso_adresse', 'mutuelle']
+  },
+  {
+    id: 'identite',
+    icon: '🪪',
+    label: 'Pièces d’identité',
+    templates: ['cni', 'passeport', 'secu', 'permis', 'impots']
+  },
+  {
+    id: 'wifi',
+    icon: '📶',
+    label: 'Wi-Fi & Réseaux',
+    templates: ['wifi', 'box_internet']
   }
 ];
 
@@ -1095,52 +1297,108 @@ function renderLightMarkdown(md) {
   return html.join('');
 }
 
+function formatDashlaneFieldValue(sec, revealed) {
+  const raw = String(sec.value || '').trim();
+  if (!raw) return '—';
+  const lbl = (sec.label || '').toLowerCase();
+  const isCard = sec.format === 'card' || lbl.includes('numéro de carte');
+  const isIban = sec.format === 'iban' || lbl.includes('iban');
+  const isNir = sec.format === 'nir' || lbl.includes('sécurité sociale');
+
+  if (!revealed) {
+    if (isCard && raw.replace(/\s+/g, '').length >= 8) {
+      const clean = raw.replace(/\s+/g, '');
+      return `•••• •••• •••• ${clean.slice(-4)}`;
+    }
+    return '••••••••••••';
+  }
+
+  if (isCard || isIban) {
+    return raw.replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim();
+  }
+  if (isNir && /^\d{13,15}$/.test(raw.replace(/\s+/g, ''))) {
+    const c = raw.replace(/\s+/g, '');
+    return `${c.slice(0, 1)} ${c.slice(1, 3)} ${c.slice(3, 5)} ${c.slice(5, 7)} ${c.slice(7, 10)} ${c.slice(10, 13)}${c.length > 13 ? ' ' + c.slice(13) : ''}`;
+  }
+  return raw;
+}
+
 function openViewNoteModal(noteItem) {
+  const tpl = NOTE_TEMPLATES.find(t => t.id === noteItem.templateId) || NOTE_TEMPLATES.find(t => t.id === 'libre');
+  const bannerColor = noteItem.color || tpl?.color || '#0e6472';
+  const bannerIcon = tpl?.icon || ((noteItem.secrets && noteItem.secrets.length > 0) ? '🔐' : '🗒️');
+  const bannerCat = tpl?.category || 'Note sécurisée';
+
   const titleEl = document.getElementById('view-note-title');
   if (titleEl) titleEl.textContent = noteItem.name;
+
+  const bannerEl = document.getElementById('view-note-banner');
+  if (bannerEl) {
+    bannerEl.style.background = bannerColor;
+    bannerEl.innerHTML = `
+      <div class="dl-banner-icon">${bannerIcon}</div>
+      <div class="dl-banner-meta">
+        <div class="dl-banner-cat">${escapeHtml(bannerCat)}</div>
+        <div class="dl-banner-title">${escapeHtml(noteItem.name)}</div>
+      </div>
+    `;
+  }
 
   const secretsContainer = document.getElementById('view-note-secrets');
   if (secretsContainer) {
     secretsContainer.innerHTML = '';
     const secrets = Array.isArray(noteItem.secrets) ? noteItem.secrets : [];
-    secrets.forEach((sec) => {
-      const row = document.createElement('div');
-      row.className = 'secret-row';
+    if (secrets.length > 0) {
+      secretsContainer.classList.remove('hidden');
+      secrets.forEach((sec) => {
+        const item = document.createElement('div');
+        item.className = 'dl-field-item';
 
-      const lbl = document.createElement('div');
-      lbl.className = 'secret-label';
-      lbl.textContent = sec.label || 'Secret';
+        const left = document.createElement('div');
+        left.className = 'dl-field-left';
 
-      const val = document.createElement('div');
-      val.className = 'secret-value';
-      const isMasked = sec.masked !== false;
-      let revealed = !isMasked;
-      val.textContent = revealed ? sec.value : '••••••••••••';
+        const lbl = document.createElement('div');
+        lbl.className = 'dl-field-label';
+        lbl.textContent = sec.label || 'Champ';
 
-      row.append(lbl, val);
+        const val = document.createElement('div');
+        const isMono = Boolean(sec.mono || sec.masked || /\d{3,}/.test(sec.value || ''));
+        val.className = 'dl-field-val' + (isMono ? ' mono' : '');
+        const isMasked = sec.masked !== false;
+        let revealed = !isMasked;
+        val.textContent = formatDashlaneFieldValue(sec, revealed);
 
-      if (isMasked) {
-        const btnToggle = document.createElement('button');
-        btnToggle.className = 'icon-btn';
-        btnToggle.textContent = '👁️';
-        btnToggle.title = 'Afficher / Masquer';
-        btnToggle.onclick = () => {
-          revealed = !revealed;
-          val.textContent = revealed ? sec.value : '••••••••••••';
-          btnToggle.textContent = revealed ? '🙈' : '👁️';
-        };
-        row.appendChild(btnToggle);
-      }
+        left.append(lbl, val);
 
-      const btnCopy = document.createElement('button');
-      btnCopy.className = 'icon-btn';
-      btnCopy.textContent = '📋';
-      btnCopy.title = `Copier ${sec.label || 'le champ'}`;
-      btnCopy.onclick = () => copyToClipboard(sec.value, btnCopy, '✅');
-      row.appendChild(btnCopy);
+        const actions = document.createElement('div');
+        actions.className = 'dl-field-actions';
 
-      secretsContainer.appendChild(row);
-    });
+        if (isMasked) {
+          const btnToggle = document.createElement('button');
+          btnToggle.className = 'icon-btn';
+          btnToggle.textContent = '👁️';
+          btnToggle.title = 'Afficher / Masquer';
+          btnToggle.onclick = () => {
+            revealed = !revealed;
+            val.textContent = formatDashlaneFieldValue(sec, revealed);
+            btnToggle.textContent = revealed ? '🙈' : '👁️';
+          };
+          actions.appendChild(btnToggle);
+        }
+
+        const btnCopy = document.createElement('button');
+        btnCopy.className = 'icon-btn';
+        btnCopy.textContent = '📋';
+        btnCopy.title = `Copier ${sec.label || 'le champ'}`;
+        btnCopy.onclick = () => copyToClipboard(sec.value, btnCopy, '✅');
+        actions.appendChild(btnCopy);
+
+        item.append(left, actions);
+        secretsContainer.appendChild(item);
+      });
+    } else {
+      secretsContainer.classList.add('hidden');
+    }
   }
 
   const bodyEl = document.getElementById('view-note-body');
@@ -1209,7 +1467,7 @@ function addSecretEditorRow(container, initial = { label: '', value: '', masked:
 
   const valueInput = document.createElement('input');
   valueInput.type = initial.masked !== false ? 'password' : 'text';
-  valueInput.placeholder = 'Valeur secrète...';
+  valueInput.placeholder = 'Valeur...';
   valueInput.value = initial.value || '';
 
   const toggleMaskBtn = document.createElement('button');
@@ -1236,21 +1494,23 @@ function addSecretEditorRow(container, initial = { label: '', value: '', masked:
   container.appendChild(row);
 }
 
-function openEditNoteModal(existingNote = null) {
+function openEditNoteModal(existingNote = null, presetTemplateId = null) {
   const isNew = !existingNote;
-  let currentTemplateId = existingNote?.templateId || 'libre';
+  let currentTemplateId = presetTemplateId || existingNote?.templateId || 'libre';
+  const initialTpl = NOTE_TEMPLATES.find(t => t.id === currentTemplateId) || NOTE_TEMPLATES[0];
+  let currentColor = existingNote?.color || initialTpl.color || '#0e6472';
 
   const heading = document.getElementById('edit-note-heading');
-  if (heading) heading.textContent = isNew ? 'Nouvelle fiche / note chiffrée' : 'Modifier la fiche chiffrée';
+  if (heading) heading.textContent = isNew ? `Ajouter : ${initialTpl.label}` : 'Modifier la fiche sécurisée';
 
   const titleInput = document.getElementById('note-title-input');
-  if (titleInput) titleInput.value = existingNote ? existingNote.name : '';
+  if (titleInput) titleInput.value = existingNote ? existingNote.name : (initialTpl.title || '');
 
   const tagsInput = document.getElementById('note-tags-input');
-  if (tagsInput) tagsInput.value = existingNote ? (existingNote.tags || []).join(', ') : '';
+  if (tagsInput) tagsInput.value = existingNote ? (existingNote.tags || []).join(', ') : (initialTpl.tags || '');
 
   const contentInput = document.getElementById('note-content-input');
-  if (contentInput) contentInput.value = existingNote ? (existingNote.content || '') : '';
+  if (contentInput) contentInput.value = existingNote ? (existingNote.content || '') : (initialTpl.content || '');
 
   const folderSelect = document.getElementById('note-folder-select');
   const defaultFolderId = existingNote
@@ -1268,13 +1528,34 @@ function openEditNoteModal(existingNote = null) {
     });
   }
 
+  const colorsBar = document.getElementById('note-colors-bar');
+  const renderColorDots = () => {
+    if (!colorsBar) return;
+    colorsBar.innerHTML = '';
+    DASHLANE_COLORS.forEach((c) => {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'dl-color-dot' + (currentColor === c.hex ? ' active' : '');
+      dot.style.background = c.hex;
+      dot.title = c.label;
+      dot.onclick = () => {
+        currentColor = c.hex;
+        renderColorDots();
+      };
+      colorsBar.appendChild(dot);
+    });
+  };
+  renderColorDots();
+
   const secretsEditor = document.getElementById('note-secrets-editor');
   if (secretsEditor) {
     secretsEditor.innerHTML = '';
     const existingSecrets = existingNote && Array.isArray(existingNote.secrets) ? existingNote.secrets : [];
     if (existingSecrets.length > 0) {
       existingSecrets.forEach(s => addSecretEditorRow(secretsEditor, s));
-    } else {
+    } else if (initialTpl.fields && initialTpl.fields.length > 0) {
+      initialTpl.fields.forEach(f => addSecretEditorRow(secretsEditor, f));
+    } else if (currentTemplateId !== 'libre') {
       addSecretEditorRow(secretsEditor, { label: '', value: '', masked: true });
     }
   }
@@ -1289,6 +1570,10 @@ function openEditNoteModal(existingNote = null) {
       chip.textContent = tpl.label;
       chip.onclick = () => {
         currentTemplateId = tpl.id;
+        currentColor = tpl.color || '#0e6472';
+        renderColorDots();
+        if (heading && isNew) heading.textContent = `Ajouter : ${tpl.label}`;
+
         templatesBar.querySelectorAll('.template-chip').forEach(c => c.classList.remove('active'));
         chip.classList.add('active');
 
@@ -1330,7 +1615,7 @@ function openEditNoteModal(existingNote = null) {
     btnSave.onclick = async () => {
       const title = titleInput?.value.trim();
       if (!title) {
-        alert('Veuillez donner un titre à cette fiche.');
+        alert('Veuillez donner un nom à cet élément.');
         titleInput?.focus();
         return;
       }
@@ -1359,6 +1644,7 @@ function openEditNoteModal(existingNote = null) {
         if (existingNote) {
           existingNote.name = title;
           existingNote.templateId = currentTemplateId;
+          existingNote.color = currentColor;
           existingNote.folderId = folderId;
           existingNote.tags = tags;
           existingNote.secrets = secrets;
@@ -1369,6 +1655,7 @@ function openEditNoteModal(existingNote = null) {
             id: crypto.randomUUID(),
             kind: 'note',
             templateId: currentTemplateId,
+            color: currentColor,
             name: title,
             folderId,
             tags,
@@ -1396,11 +1683,101 @@ function closeEditNoteModal() {
 }
 
 document.getElementById('btn-close-edit-note')?.addEventListener('click', closeEditNoteModal);
-document.getElementById('btn-add-note')?.addEventListener('click', () => openEditNoteModal(null));
+
+// --- MENU "+ AJOUTER" HIÉRARCHIQUE (CATÉGORIES & SOUS-CATÉGORIES DASHLANE + FICHIERS) ---
+function initAddMenu() {
+  const btnOpen = document.getElementById('btn-open-add-menu');
+  const dropdown = document.getElementById('add-menu-dropdown');
+  const wrapper = document.getElementById('add-menu-wrapper');
+  if (!btnOpen || !dropdown || !wrapper) return;
+
+  const closeMenu = () => dropdown.classList.add('hidden');
+
+  const buildMenu = () => {
+    dropdown.innerHTML = '';
+
+    // 1. Importer Fichier(s) (PDF, Photos, Scans...)
+    const fileBtn = document.createElement('button');
+    fileBtn.type = 'button';
+    fileBtn.className = 'add-menu-item';
+    fileBtn.innerHTML = `
+      <span class="add-menu-item-left"><span>📎</span><span>Importer Fichier(s) (PDF, Image...)</span></span>
+    `;
+    fileBtn.onclick = () => {
+      closeMenu();
+      document.getElementById('file-input')?.click();
+    };
+    dropdown.appendChild(fileBtn);
+
+    const div = document.createElement('div');
+    div.className = 'add-menu-divider';
+    dropdown.appendChild(div);
+
+    // 2. Catégories Dashlane avec sous-catégories dépliables
+    ADD_MENU_CATEGORIES.forEach((cat) => {
+      const groupWrap = document.createElement('div');
+      groupWrap.className = 'add-menu-group';
+
+      const catBtn = document.createElement('button');
+      catBtn.type = 'button';
+      catBtn.className = 'add-menu-item';
+      catBtn.innerHTML = `
+        <span class="add-menu-item-left"><span>${cat.icon}</span><span>${escapeHtml(cat.label)}</span></span>
+        <span class="add-chevron">▸</span>
+      `;
+
+      const subMenu = document.createElement('div');
+      subMenu.className = 'add-submenu hidden';
+
+      cat.templates.forEach((tplId) => {
+        const tpl = NOTE_TEMPLATES.find(t => t.id === tplId);
+        if (!tpl) return;
+        const subBtn = document.createElement('button');
+        subBtn.type = 'button';
+        subBtn.className = 'add-submenu-item';
+        subBtn.innerHTML = `<span>${tpl.label}</span>`;
+        subBtn.onclick = (e) => {
+          e.stopPropagation();
+          closeMenu();
+          openEditNoteModal(null, tpl.id);
+        };
+        subMenu.appendChild(subBtn);
+      });
+
+      catBtn.onclick = (e) => {
+        e.stopPropagation();
+        const isOpen = !subMenu.classList.contains('hidden');
+        dropdown.querySelectorAll('.add-submenu').forEach(el => el.classList.add('hidden'));
+        dropdown.querySelectorAll('.add-menu-group').forEach(el => el.classList.remove('open'));
+        if (!isOpen) {
+          subMenu.classList.remove('hidden');
+          groupWrap.classList.add('open');
+        }
+      };
+
+      groupWrap.append(catBtn, subMenu);
+      dropdown.appendChild(groupWrap);
+    });
+  };
+
+  btnOpen.onclick = (e) => {
+    e.stopPropagation();
+    const isHidden = dropdown.classList.contains('hidden');
+    if (isHidden) {
+      buildMenu();
+      dropdown.classList.remove('hidden');
+    } else {
+      closeMenu();
+    }
+  };
+
+  document.addEventListener('click', (e) => {
+    if (!wrapper.contains(e.target)) closeMenu();
+  });
+}
+initAddMenu();
 
 // --- AJOUT DE FICHIER(S) ---
-document.getElementById('btn-add-file').onclick = () => document.getElementById('file-input').click();
-
 document.getElementById('file-input').onchange = async (e) => {
   const files = Array.from(e.target.files || []);
   if (files.length === 0) return;

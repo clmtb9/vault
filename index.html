@@ -280,6 +280,82 @@
     .secret-edit-row {
       display: grid; grid-template-columns: 1fr 1.3fr auto auto; gap: 6px; align-items: center;
     }
+
+    /* Style Fiches Dashlane (Pièces d'identité, Moyens de paiement, Notes sécurisées) */
+    .dl-banner {
+      display: flex; align-items: center; gap: 12px;
+      padding: 14px 16px; border-radius: 12px; margin-bottom: 14px;
+      color: #fff; font-weight: 600; box-shadow: var(--shadow);
+    }
+    .dl-banner-icon {
+      width: 42px; height: 42px; border-radius: 10px;
+      background: rgba(255,255,255,0.2);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px; flex-shrink: 0;
+    }
+    .dl-banner-meta { min-width: 0; flex: 1; }
+    .dl-banner-cat { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.85; font-weight: 500; }
+    .dl-banner-title { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .dl-fields-card {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; margin-bottom: 12px;
+    }
+    .dl-field-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      transition: background 0.12s;
+    }
+    .dl-field-item:last-child { border-bottom: none; }
+    .dl-field-item:hover { background: var(--surface-hover); }
+    .dl-field-left { min-width: 0; flex: 1; }
+    .dl-field-label {
+      font-size: 11px; color: var(--text-muted); font-weight: 500;
+      margin-bottom: 2px;
+    }
+    .dl-field-val {
+      font-size: 14px; font-weight: 500; color: var(--text);
+      word-break: break-word;
+    }
+    .dl-field-val.mono { font-family: "SF Mono", Consolas, monospace; letter-spacing: 0.03em; }
+    .dl-field-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+    .dl-color-dots { display: flex; gap: 8px; align-items: center; margin: 6px 0 14px; }
+    .dl-color-dot {
+      width: 24px; height: 24px; border-radius: 999px; cursor: pointer;
+      border: 2px solid transparent; transition: transform 0.12s;
+      padding: 0;
+    }
+    .dl-color-dot.active { transform: scale(1.18); border-color: var(--text); }
+
+    /* Menu "+ Ajouter" style Dashlane avec catégories et sous-catégories */
+    .add-menu-wrapper { position: relative; }
+    .add-menu-dropdown {
+      position: absolute; top: calc(100% + 6px); right: 0; width: 280px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.22); z-index: 150;
+      padding: 6px; max-height: 76vh; overflow-y: auto;
+    }
+    .add-menu-item {
+      width: 100%; border: none; background: transparent; color: var(--text);
+      padding: 9px 10px; border-radius: 8px; font-size: 13px; font-weight: 500;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      cursor: pointer; text-align: left;
+    }
+    .add-menu-item:hover { background: var(--surface-hover); }
+    .add-menu-item-left { display: flex; align-items: center; gap: 9px; }
+    .add-menu-divider { height: 1px; background: var(--border); margin: 5px 4px; }
+    .add-submenu {
+      padding: 4px 0 4px 26px; display: flex; flex-direction: column; gap: 2px;
+    }
+    .add-submenu-item {
+      width: 100%; border: none; background: transparent; color: var(--text-muted);
+      padding: 7px 10px; border-radius: 7px; font-size: 12.5px; font-weight: 500;
+      display: flex; align-items: center; gap: 8px; cursor: pointer; text-align: left;
+    }
+    .add-submenu-item:hover { background: var(--surface-hover); color: var(--text); }
+    .add-chevron { font-size: 11px; color: var(--text-muted); transition: transform 0.15s; }
+    .add-menu-group.open .add-chevron { transform: rotate(90deg); }
     .markdown-body {
       position: relative;
       font-size: 14px; line-height: 1.6; color: var(--text);
@@ -419,8 +495,10 @@
           <span class="search-icon">🔍</span>
           <input id="search-input" type="search" placeholder="Nom, dossier, #tag ou texte dans les fichiers (OCR)..." autocomplete="off" />
         </div>
-        <button id="btn-add-note" title="Créer une note chiffrée ou enregistrer un secret">+ Note</button>
-        <button id="btn-add-file" class="primary">+ Fichier(s)</button>
+        <div class="add-menu-wrapper" id="add-menu-wrapper">
+          <button id="btn-open-add-menu" class="primary">+ Ajouter ▾</button>
+          <div id="add-menu-dropdown" class="add-menu-dropdown hidden"></div>
+        </div>
         <input id="file-input" type="file" multiple class="hidden" />
       </div>
 
@@ -478,7 +556,7 @@
     </div>
   </div>
 
-  <!-- MODALE 3 : VOIR UNE NOTE CHIFFRÉE / SECRETS -->
+  <!-- MODALE 3 : VOIR UNE NOTE CHIFFRÉE / FICHE DASHLANE -->
   <div id="view-note-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
@@ -486,7 +564,8 @@
         <button id="btn-close-view-note" class="icon-btn">✕</button>
       </div>
 
-      <div id="view-note-secrets" class="secrets-list"></div>
+      <div id="view-note-banner" class="dl-banner"></div>
+      <div id="view-note-secrets" class="dl-fields-card hidden"></div>
       <div id="view-note-body" class="markdown-body hidden"></div>
       <div id="view-note-details" class="details-grid"></div>
 
@@ -496,19 +575,22 @@
     </div>
   </div>
 
-  <!-- MODALE 4 : CRÉER / MODIFIER UNE NOTE CHIFFRÉE & SECRETS -->
+  <!-- MODALE 4 : CRÉER / MODIFIER UNE FICHE DASHLANE & NOTE SÉCURISÉE -->
   <div id="edit-note-modal" class="modal-backdrop hidden">
     <div class="modal" style="max-width: 540px;">
       <div class="modal-header">
-        <h2 id="edit-note-heading" style="margin:0;">Nouvelle note chiffrée</h2>
+        <h2 id="edit-note-heading" style="margin:0;">Nouvelle fiche sécurisée</h2>
         <button id="btn-close-edit-note" class="icon-btn">✕</button>
       </div>
 
-      <label style="font-size:12px; color:var(--text-muted);">Modèle pré-formaté (cliquez pour pré-remplir les champs)</label>
+      <label style="font-size:12px; color:var(--text-muted);">Type d’élément (format Dashlane)</label>
       <div id="note-templates-bar" class="template-chips"></div>
 
-      <label style="font-size:12px; color:var(--text-muted);">Titre</label>
-      <input id="note-title-input" type="text" placeholder="Titre de la fiche..." style="margin: 4px 0 12px;" />
+      <label style="font-size:12px; color:var(--text-muted);">Couleur de la fiche</label>
+      <div id="note-colors-bar" class="dl-color-dots"></div>
+
+      <label style="font-size:12px; color:var(--text-muted);">Nom de l’élément</label>
+      <input id="note-title-input" type="text" placeholder="Ex: Carte Vitale Clément, Visa Premier..." style="margin: 4px 0 12px;" />
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:12px;">
         <div>

@@ -874,6 +874,7 @@ async function openPdfViewer(content, toolbar, decBuffer) {
   let zoom = 1;
   let renderId = 0;
   let renderTask = null;
+  let pendingAnchor = null;
 
   const prevBtn = viewerButton('◀', 'Page précédente', () => goTo(pageNum - 1));
   const nextBtn = viewerButton('▶', 'Page suivante', () => goTo(pageNum + 1));
@@ -930,19 +931,41 @@ async function openPdfViewer(content, toolbar, decBuffer) {
     if (id !== renderId) return;
     stage.replaceChildren(canvas);
     stage.style.transform = '';
+    if (pendingAnchor) {
+      // Garde le point zoomé à la même position à l'écran au lieu de recentrer la page
+      const a = pendingAnchor;
+      pendingAnchor = null;
+      const r = stage.getBoundingClientRect();
+      content.scrollLeft += r.left + a.fx * r.width - a.cx;
+      content.scrollTop += r.top + a.fy * r.height - a.cy;
+    }
+  }
+
+  // Point focal (coordonnées écran) exprimé en fraction de la page affichée
+  function getAnchor(clientX, clientY) {
+    const view = content.getBoundingClientRect();
+    const cx = clientX ?? view.left + view.width / 2;
+    const cy = clientY ?? view.top + view.height / 2;
+    const r = stage.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return { cx, cy, fx: (cx - r.left) / r.width, fy: (cy - r.top) / r.height };
   }
 
   function goTo(n) {
     const target = Math.min(pdf.numPages, Math.max(1, n));
     if (target === pageNum) { updateUi(); return; }
     pageNum = target;
+    pendingAnchor = null;
     content.scrollTo(0, 0);
     updateUi();
     render();
   }
 
-  function setZoom(z) {
-    zoom = clampZoom(z);
+  function setZoom(z, anchor) {
+    const next = clampZoom(z);
+    if (next === zoom) { stage.style.transform = ''; updateUi(); return; }
+    zoom = next;
+    pendingAnchor = anchor || pendingAnchor || getAnchor();
     updateUi();
     render();
   }
@@ -953,7 +976,9 @@ async function openPdfViewer(content, toolbar, decBuffer) {
   const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   const onTouchStart = (e) => {
     if (e.touches.length === 2) {
-      pinchStart = { d: dist(e.touches), zoom };
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      pinchStart = { d: dist(e.touches), zoom, anchor: getAnchor(mx, my) };
       swipeStart = null;
     } else if (e.touches.length === 1) {
       swipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -962,7 +987,8 @@ async function openPdfViewer(content, toolbar, decBuffer) {
   const onTouchMove = (e) => {
     if (pinchStart && e.touches.length === 2) {
       const ratio = clampZoom(pinchStart.zoom * (dist(e.touches) / pinchStart.d)) / pinchStart.zoom;
-      stage.style.transformOrigin = 'top center';
+      const a = pinchStart.anchor;
+      stage.style.transformOrigin = a ? `${a.fx * 100}% ${a.fy * 100}%` : 'top center';
       stage.style.transform = `scale(${ratio})`;
       pinchStart.pending = pinchStart.zoom * ratio;
     }
@@ -970,9 +996,9 @@ async function openPdfViewer(content, toolbar, decBuffer) {
   const onTouchEnd = (e) => {
     if (pinchStart) {
       if (e.touches.length < 2) {
-        const next = pinchStart.pending;
+        const { pending: next, anchor } = pinchStart;
         pinchStart = null;
-        if (next) setZoom(next);
+        if (next) setZoom(next, anchor);
       }
       return;
     }
@@ -986,6 +1012,14 @@ async function openPdfViewer(content, toolbar, decBuffer) {
   content.addEventListener('touchstart', onTouchStart, { passive: true });
   content.addEventListener('touchmove', onTouchMove, { passive: true });
   content.addEventListener('touchend', onTouchEnd, { passive: true });
+
+  // Ctrl + molette / pincement trackpad : zoom centré sur le curseur
+  const onWheel = (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    setZoom(zoom * Math.exp(-e.deltaY * 0.01), getAnchor(e.clientX, e.clientY));
+  };
+  content.addEventListener('wheel', onWheel, { passive: false });
 
   let resizeTimer = null;
   const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 250); };
@@ -1007,6 +1041,7 @@ async function openPdfViewer(content, toolbar, decBuffer) {
     content.removeEventListener('touchstart', onTouchStart);
     content.removeEventListener('touchmove', onTouchMove);
     content.removeEventListener('touchend', onTouchEnd);
+    content.removeEventListener('wheel', onWheel);
     content.classList.remove('pdf-mode');
     removeKeys();
     pdf.destroy();
@@ -1854,10 +1889,6 @@ async function openDocumentModal(fileMeta) {
     }
 
     const folderName = vaultData.folders.find(fld => fld.id === fileMeta.folderId)?.name || 'Non classé';
-    const hasTags = Array.isArray(fileMeta.tags) && fileMeta.tags.length > 0;
-    const tagsRowHtml = hasTags
-      ? `<div class="details-label">Tags</div><div class="details-value">${fileMeta.tags.map(t => '#' + escapeHtml(t)).join(', ')}</div>`
-      : '';
 
     const detailsGrid = document.getElementById('file-details-grid');
     if (detailsGrid) {
@@ -1868,9 +1899,6 @@ async function openDocumentModal(fileMeta) {
         <div class="details-value">${escapeHtml((TYPE_BY_ID[getItemTypeId(fileMeta)] || {}).icon || '')} ${escapeHtml((TYPE_BY_ID[getItemTypeId(fileMeta)] || {}).label || '')}</div>
         <div class="details-label">Dossier</div>
         <div class="details-value">📁 ${escapeHtml(folderName)}</div>
-        ${tagsRowHtml}
-        <div class="details-label">Taille</div>
-        <div class="details-value">${formatFileSize(fileMeta.size)}</div>
         <div class="details-label">Ajouté le</div>
         <div class="details-value">${escapeHtml(fileMeta.date)}</div>
         ${fileMeta.expiresAt ? `<div class="details-label">Expire le</div><div class="details-value">${escapeHtml(formatIsoDateFr(fileMeta.expiresAt))}${fileMeta.expiryAuto ? ' (détectée)' : ''}</div>` : ''}
@@ -2844,10 +2872,6 @@ function openViewNoteModal(noteItem) {
   }
 
   const folderName = vaultData.folders.find(fld => fld.id === noteItem.folderId)?.name || 'Non classé';
-  const hasNoteTags = Array.isArray(noteItem.tags) && noteItem.tags.length > 0;
-  const noteTagsRowHtml = hasNoteTags
-    ? `<div class="details-label">Tags</div><div class="details-value">${noteItem.tags.map(t => '#' + escapeHtml(t)).join(', ')}</div>`
-    : '';
 
   const detailsEl = document.getElementById('view-note-details');
   if (detailsEl) {
@@ -2856,7 +2880,6 @@ function openViewNoteModal(noteItem) {
       <div class="details-value">${personLabel(noteItem.personId) ? '👤 ' + escapeHtml(personLabel(noteItem.personId)) : 'Non attribuée'}</div>
       <div class="details-label">Dossier</div>
       <div class="details-value">📁 ${escapeHtml(folderName)}</div>
-      ${noteTagsRowHtml}
       <div class="details-label">Modifié le</div>
       <div class="details-value">${escapeHtml(noteItem.date)}</div>
     `;

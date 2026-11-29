@@ -148,20 +148,3 @@ export function suggestFileName(entry, person) {
   const suggested = parts.join(' – ') + ext;
   return suggested === entry.name ? null : suggested;
 }
-
-// --- Vues prédéfinies ---
-export const BUILTIN_VIEWS = [
-  { id: 'builtin-expiring', name: '⏰ Expire dans 90 jours', expiry: 'soon' },
-  { id: 'builtin-expired', name: '⛔ Expirés', expiry: 'expired' },
-  { id: 'builtin-identite', name: '🪪 Pièces d’identité', type: 'identite' },
-  { id: 'builtin-unassigned', name: '👥 À attribuer', person: 'unassigned' }
-];
-export const EXPIRY_SOON_DAYS = 90;
-
-// Filtre d'échéance partagé par les vues et les pastilles
-export function matchesExpiryFilter(daysLeft, mode) {
-  if (daysLeft === null || daysLeft === undefined) return false;
-  if (mode === 'expired') return daysLeft < 0;
-  if (mode === 'soon') return daysLeft >= 0 && daysLeft <= EXPIRY_SOON_DAYS;
-  return true;
-}

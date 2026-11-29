@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vault-clmtb9-v39';
+const CACHE_NAME = 'vault-clmtb9-v40';
 const SHARE_INBOX = 'vault-share-inbox';
 const EXPIRY_CACHE = 'vault-expiry-meta';
 const EXPIRY_URL = '/vault/expiry-schedule.json';
@@ -117,12 +117,21 @@ function closeVaultNotifications(entryId, tag) {
   });
 }
 
+const autoCloseDeadlines = new Map();
+
 self.addEventListener('message', (event) => {
   const msg = event.data;
   if (!msg || msg.type !== 'VAULT_NOTIF_AUTOCLOSE') return;
+  const delay = msg.delayMs || 60000;
+  const deadline = Date.now() + delay;
+  autoCloseDeadlines.set(msg.entryId, deadline);
   event.waitUntil(
-    new Promise((resolve) => setTimeout(resolve, msg.delayMs || 60000))
-      .then(() => closeVaultNotifications(msg.entryId))
+    new Promise((resolve) => setTimeout(resolve, delay)).then(() => {
+      // Un envoi plus récent a repoussé l'échéance : c'est son propre minuteur qui fermera les notifications
+      if (autoCloseDeadlines.get(msg.entryId) !== deadline) return;
+      autoCloseDeadlines.delete(msg.entryId);
+      return closeVaultNotifications(msg.entryId);
+    })
   );
 });
 

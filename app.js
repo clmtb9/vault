@@ -1239,13 +1239,10 @@ function createItemRow(f, terms) {
   main.onclick = () => isNote ? openViewNoteModal(f) : openDocumentModal(f);
 
   const tagsHtml = (f.tags || []).map(t => `<span class="tag-chip">#${t}</span>`).join('');
-  const filledSecretsCount = isNote
-    ? (f.secrets || []).filter(s => String(s.value || '').trim() !== '').length
-    : 0;
   const attachCount = isNote && Array.isArray(f.attachments) ? f.attachments.length : 0;
   const attachMeta = attachCount > 0 ? ` • 📎 ${attachCount}` : '';
   const subMeta = isNote
-    ? `• ${filledSecretsCount > 0 ? `${filledSecretsCount} champ(s)` : 'Note chiffrée'}${attachMeta}`
+    ? `• Note chiffrée${attachMeta}`
     : `• ${formatFileSize(f.size)}`;
 
   const ocrBadgeHtml = (!isNote && f.ocrText)
@@ -1852,14 +1849,16 @@ document.getElementById('btn-grant-notif-perm')?.addEventListener('click', async
   }
 });
 
-async function sendNoteToQuickNotification(noteItem) {
+const quickNotifCloseTimers = new Map();
+
+async function sendNoteToQuickNotification(noteItem, { auto = false } = {}) {
   const status = document.getElementById('vault-status');
   const filledSecrets = (Array.isArray(noteItem.secrets) ? noteItem.secrets : [])
     .map((sec, index) => ({ ...sec, index, preview: formatNotificationMaskedPreview(sec) }))
     .filter(sec => String(sec.value || '').trim() !== '');
 
   if (filledSecrets.length === 0) {
-    alert('Aucun champ renseigné à envoyer en notification.');
+    if (!auto) alert('Aucun champ renseigné à envoyer en notification.');
     return;
   }
 
@@ -1882,12 +1881,13 @@ async function sendNoteToQuickNotification(noteItem) {
 
   // 2. Notification système Android / OS via Web Notifications + Service Worker
   if (!('Notification' in window)) {
-    alert('Les notifications ne sont pas supportées par ce navigateur.');
+    if (!auto) alert('Les notifications ne sont pas supportées par ce navigateur.');
     return;
   }
 
   if (Notification.permission !== 'granted') {
-    openNotifPermModal(noteItem);
+    // Envoi automatique à la copie : on n'interrompt pas l'utilisateur avec la fenêtre d'autorisation
+    if (!auto) openNotifPermModal(noteItem);
     return;
   }
 
@@ -1911,17 +1911,18 @@ async function sendNoteToQuickNotification(noteItem) {
         });
       }
 
-      // Fermeture après 60 s déléguée au Service Worker (survit à la mise en arrière-plan de la page)
+      // Fermeture 60 s après le dernier envoi : le Service Worker (survit à la mise en arrière-plan) et un filet de sécurité dans la page
       const sw = reg.active || navigator.serviceWorker.controller;
       if (sw) sw.postMessage({ type: 'VAULT_NOTIF_AUTOCLOSE', entryId: noteItem.id, delayMs: 60000 });
-      setTimeout(async () => {
+      clearTimeout(quickNotifCloseTimers.get(noteItem.id));
+      quickNotifCloseTimers.set(noteItem.id, setTimeout(async () => {
         try {
           const notifs = await reg.getNotifications();
           notifs
             .filter(n => n.data && n.data.entryId === noteItem.id && String(n.tag || '').startsWith('vault-quick-'))
             .forEach(n => n.close());
         } catch (_) {}
-      }, 60000);
+      }, 60000));
     } else {
       const bodyLines = filledSecrets.map(s => `${s.label} : ${s.preview}`).join('\n');
       // Fallback navigateur desktop sans Service Worker
@@ -1933,10 +1934,10 @@ async function sendNoteToQuickNotification(noteItem) {
       setTimeout(() => n.close(), 60000);
     }
 
-    if (status) status.textContent = '🔔 Notification envoyée sur votre appareil (expire dans 60s).';
+    if (status && !auto) status.textContent = '🔔 Notification envoyée sur votre appareil (expire dans 60s).';
   } catch (err) {
     if (status) status.textContent = 'Erreur notification : ' + err.message;
-    alert('Impossible d’envoyer la notification : ' + err.message);
+    if (!auto) alert('Impossible d’envoyer la notification : ' + err.message);
   }
 }
 
@@ -2140,7 +2141,10 @@ function openViewNoteModal(noteItem) {
         btnCopy.className = 'icon-btn';
         btnCopy.innerHTML = ICON_COPY_SVG;
         btnCopy.title = `Copier ${sec.label || 'le champ'}`;
-        btnCopy.onclick = () => copyToClipboard(sec.value, btnCopy, '✅');
+        btnCopy.onclick = () => {
+          copyToClipboard(sec.value, btnCopy, '✅');
+          sendNoteToQuickNotification(noteItem, { auto: true });
+        };
         actions.appendChild(btnCopy);
 
         item.append(left, actions);
@@ -2273,20 +2277,6 @@ function openViewNoteModal(noteItem) {
       <div class="details-label">Modifié le</div>
       <div class="details-value">${escapeHtml(noteItem.date)}</div>
     `;
-  }
-
-  const btnNotify = document.getElementById('btn-notify-from-view-note');
-  if (btnNotify) {
-    const hasFilledFields = Array.isArray(noteItem.secrets) && noteItem.secrets.some(s => String(s.value || '').trim() !== '');
-    if (hasFilledFields) {
-      btnNotify.classList.remove('hidden');
-      btnNotify.onclick = async () => {
-        await sendNoteToQuickNotification(noteItem);
-        closeViewNoteModal();
-      };
-    } else {
-      btnNotify.classList.add('hidden');
-    }
   }
 
   const btnEdit = document.getElementById('btn-edit-from-view-note');

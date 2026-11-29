@@ -1561,17 +1561,20 @@ document.getElementById('btn-skip-notif-perm')?.addEventListener('click', () => 
   closeNotifPermModal();
 });
 document.getElementById('btn-grant-notif-perm')?.addEventListener('click', async () => {
-  localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1');
+  if (!('Notification' in window)) {
+    alert('Les notifications Web ne sont pas supportées par ce navigateur.');
+    closeNotifPermModal();
+    return;
+  }
+
   const noteToSend = pendingNotificationNote;
   const grantBtn = document.getElementById('btn-grant-notif-perm');
   const deniedHelp = document.getElementById('notif-perm-denied-help');
   const skipBtn = document.getElementById('btn-skip-notif-perm');
 
-  if (!('Notification' in window)) {
-    alert('Les notifications ne sont pas supportées par ce navigateur.');
-    closeNotifPermModal();
-    return;
-  }
+  // Appeler Notification.requestPermission() immédiatement dans le geste utilisateur
+  const permPromise = requestNotificationPermissionCompat();
+  try { localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1'); } catch (_) {}
 
   if (grantBtn) {
     grantBtn.disabled = true;
@@ -1579,7 +1582,7 @@ document.getElementById('btn-grant-notif-perm')?.addEventListener('click', async
   }
 
   try {
-    const perm = await requestNotificationPermissionCompat();
+    const perm = await permPromise;
     if (perm === 'granted') {
       closeNotifPermModal();
       if (noteToSend) {
@@ -1591,11 +1594,11 @@ document.getElementById('btn-grant-notif-perm')?.addEventListener('click', async
       return;
     }
 
-    // Si refusé ou bloqué silencieusement par le navigateur / Android
     if (deniedHelp) {
+      const diag = `(état: ${perm}, https: ${window.isSecureContext})`;
       deniedHelp.textContent = perm === 'denied'
-        ? 'Les notifications sont bloquées. Ouvrez les paramètres de votre téléphone (Applications → Chrome / Vault → Notifications) ou cliquez sur l’icône à gauche de la barre d’adresse pour les autoriser.'
-        : 'Le navigateur n’a pas affiché la demande (ou l’a bloquée). Vérifiez les paramètres de notifications de votre navigateur / téléphone pour ce site.';
+        ? `Les notifications sont bloquées par le navigateur ou Android ${diag}. Vérifiez Paramètres Android → Applications → Chrome / Vault → Notifications.`
+        : `Le navigateur n’a pas affiché la fenêtre système ${diag}. Vérifiez dans Chrome → Paramètres des sites → Notifications que "Les sites peuvent demander à envoyer des notifications" est activé.`;
       deniedHelp.classList.remove('hidden');
     }
     if (skipBtn) skipBtn.textContent = 'Fermer';

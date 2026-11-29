@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vault-clmtb9-v34';
+const CACHE_NAME = 'vault-clmtb9-v35';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();

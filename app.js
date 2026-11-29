@@ -12,9 +12,12 @@ import {
   writeEncryptedJson,
   uploadEncryptedFile,
   downloadDecryptedFile,
+  deleteStoredFile,
+  CHUNK_SIZE,
   s3Delete,
   exportRawMasterKeyB64
 } from './vault-core.js';
+import { configureUploadQueue, enqueueFiles, showInterruptedUploads } from './upload-queue.js';
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/vault/sw.js').then(reg => reg.update()).catch(() => {});
@@ -539,6 +542,7 @@ async function getOcrWorker(onStatus) {
 }
 
 const MAX_OCR_CHARS = 15000;
+const OCR_MAX_BYTES = 40 * 1024 * 1024;
 const MAX_PDF_OCR_PAGES = 5;
 
 async function extractSearchableText(arrayBuffer, mime, fileName, onStatus) {
@@ -599,6 +603,7 @@ async function extractSearchableText(arrayBuffer, mime, fileName, onStatus) {
 
 function isOcrEligible(fileMeta) {
   if (fileMeta.kind === 'note') return false;
+  if (fileMeta.size > OCR_MAX_BYTES) return false;
   const mime = inferMimeType(fileMeta);
   return mime === 'application/pdf' || mime.startsWith('image/') || mime.startsWith('text/');
 }
@@ -629,7 +634,7 @@ async function indexMissingOcrFiles() {
       const f = unindexed[i];
       const mime = inferMimeType(f);
       status.textContent = `Indexation OCR (${i + 1}/${unindexed.length}) : déchiffrement de ${f.name}...`;
-      const decBuffer = await downloadDecryptedFile(f.id);
+      const decBuffer = await downloadDecryptedFile(f.id, f);
       const text = await extractSearchableText(decBuffer, mime, f.name, (msg) => {
         status.textContent = `Indexation OCR (${i + 1}/${unindexed.length}) : ${msg}`;
       });
@@ -844,6 +849,7 @@ async function checkExpiryReminders() {
 }
 
 async function runAfterUnlockTasks() {
+  showInterruptedUploads();
   await autoDetectExpiries();
   await checkExpiryReminders();
   await importPendingSharedFiles();
@@ -1346,7 +1352,7 @@ async function openDocumentModal(fileMeta) {
   try {
     status.textContent = `Déchiffrement de ${fileMeta.name}...`;
     showLoadingOverlay(`Déchiffrement de ${fileMeta.name}...`);
-    const decBuffer = await downloadDecryptedFile(fileMeta.id);
+    const decBuffer = await downloadDecryptedFile(fileMeta.id, fileMeta);
     const mime = inferMimeType(fileMeta);
     const blob = new Blob([decBuffer], { type: mime });
     const fileObj = new File([blob], fileMeta.name, { type: mime, lastModified: Date.now() });
@@ -1620,7 +1626,7 @@ async function deleteFileProtected(fileMeta) {
 
     status.textContent = 'Suppression chiffrée en cours...';
     if (fileMeta.kind !== 'note') {
-      await s3Delete(`files/${fileMeta.id}.enc`);
+      await deleteStoredFile(fileMeta.id, fileMeta);
     } else if (Array.isArray(fileMeta.attachments)) {
       for (const att of fileMeta.attachments) {
         if (att?.id) {
@@ -2777,65 +2783,63 @@ function initAddMenu() {
 }
 initAddMenu();
 
-// --- AJOUT DE FICHIER(S) ---
-async function addFilesToVault(files) {
-  const status = document.getElementById('vault-status');
-  await loadVault();
-  const targetFolderId = (activeFolderId !== 'all' && activeFolderId !== 'unclassified') ? activeFolderId : null;
-  const dateStr = new Date().toLocaleDateString('fr-FR');
-  const addedEntries = [];
+// --- AJOUT DE FICHIER(S) : chiffrement, envoi et reprise gérés par upload-queue.js ---
+configureUploadQueue({
+  // Appelé dès qu'un fichier est entièrement envoyé : on l'indexe (OCR si raisonnable) et on enregistre l'index chiffré
+  onFileDone: async ({ file, fileId, chunks }, context) => {
+    const status = document.getElementById('vault-status');
+    if (!vaultData.files.some((f) => f.id === fileId)) {
+      const newEntry = {
+        id: fileId,
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        folderId: context?.folderId || null,
+        tags: [],
+        date: new Date().toLocaleDateString('fr-FR')
+      };
+      if (chunks) {
+        newEntry.chunks = chunks;
+        newEntry.chunkSize = CHUNK_SIZE;
+      }
 
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    const prefix = files.length > 1 ? `(${i + 1}/${files.length}) ` : '';
-    status.textContent = `${prefix}Chiffrement de ${file.name}...`;
-
-    const buffer = await file.arrayBuffer();
-    const fileId = crypto.randomUUID();
-    await uploadEncryptedFile(fileId, buffer);
-
-    const newEntry = {
-      id: fileId,
-      name: file.name,
-      type: file.type,
-      size: file.size,
-      folderId: targetFolderId,
-      tags: [],
-      date: dateStr
-    };
-
-    if (isOcrEligible(newEntry)) {
-      status.textContent = `${prefix}Extraction texte / OCR de ${file.name}...`;
-      const mime = inferMimeType(newEntry);
-      newEntry.ocrText = await extractSearchableText(buffer, mime, file.name, (msg) => {
-        status.textContent = `${prefix}${msg}`;
-      });
-      applyAutoExpiry(newEntry);
+      if (isOcrEligible(newEntry)) {
+        status.textContent = `Extraction texte / OCR de ${file.name}...`;
+        const mime = inferMimeType(newEntry);
+        newEntry.ocrText = await extractSearchableText(await file.arrayBuffer(), mime, file.name, (msg) => {
+          status.textContent = msg;
+        });
+        applyAutoExpiry(newEntry);
+      }
+      vaultData.files.unshift(newEntry);
     }
 
-    vaultData.files.unshift(newEntry);
-    addedEntries.push(newEntry);
+    status.textContent = 'Mise à jour de l\'index chiffré...';
+    await saveVault();
+    renderTagsBar();
+    renderFiles();
+    updateOcrIndexButton();
+    status.textContent = '';
+  },
+  onBatchDone: (results) => {
+    const entries = results.map((r) => vaultData.files.find((f) => f.id === r.fileId)).filter(Boolean);
+    if (entries.length > 0) openEditFileModal(entries, true);
   }
+});
 
-  status.textContent = 'Mise à jour de l\'index chiffré...';
-  await saveVault();
-  renderTagsBar();
-  renderFiles();
-  updateOcrIndexButton();
-  status.textContent = '';
-
-  openEditFileModal(addedEntries, true);
+async function addFilesToVault(files) {
+  await loadVault();
+  const folderId = (activeFolderId !== 'all' && activeFolderId !== 'unclassified') ? activeFolderId : null;
+  return enqueueFiles(files, { folderId });
 }
 
-document.getElementById('file-input').onchange = async (e) => {
+document.getElementById('file-input').onchange = (e) => {
   const files = Array.from(e.target.files || []);
+  e.target.value = '';
   if (files.length === 0) return;
-  try {
-    await addFilesToVault(files);
-    e.target.value = '';
-  } catch (err) {
+  addFilesToVault(files).catch((err) => {
     document.getElementById('vault-status').textContent = 'Erreur : ' + err.message;
-  }
+  });
 };
 
 // --- IMPORT DES FICHIERS REÇUS VIA LE PARTAGE ANDROID (Web Share Target) ---
@@ -2856,18 +2860,21 @@ async function importPendingSharedFiles() {
     if (requests.length === 0) return;
 
     const files = [];
+    const usedRequests = [];
     for (const req of requests) {
       const res = await cache.match(req);
       if (!res) continue;
       const blob = await res.blob();
       const name = decodeURIComponent(res.headers.get('X-Vault-Name') || 'partage');
-      files.push(new File([blob], name, { type: res.headers.get('Content-Type') || blob.type }));
+      const lastModified = Number(res.headers.get('X-Vault-LastModified')) || Date.now();
+      files.push(new File([blob], name, { type: res.headers.get('Content-Type') || blob.type, lastModified }));
+      usedRequests.push(req);
     }
     if (files.length === 0) return;
 
-    await addFilesToVault(files);
-    // Suppression des copies en clair uniquement une fois les fichiers chiffrés et indexés
-    await Promise.all(requests.map((req) => cache.delete(req)));
+    const results = await addFilesToVault(files);
+    // Suppression des copies en clair uniquement pour les fichiers effectivement chiffrés et indexés
+    await Promise.all(usedRequests.map((req, i) => (results[i]?.ok ? cache.delete(req) : null)));
   } catch (err) {
     if (status) status.textContent = 'Erreur import du partage : ' + err.message;
   } finally {

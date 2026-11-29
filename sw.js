@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vault-clmtb9-v40';
+const CACHE_NAME = 'vault-clmtb9-v41';
 const SHARE_INBOX = 'vault-share-inbox';
 const EXPIRY_CACHE = 'vault-expiry-meta';
 const EXPIRY_URL = '/vault/expiry-schedule.json';
@@ -79,7 +79,8 @@ async function handleShareTarget(request) {
         new Response(f, {
           headers: {
             'Content-Type': f.type || 'application/octet-stream',
-            'X-Vault-Name': encodeURIComponent(f.name || `partage-${batch}-${i}`)
+            'X-Vault-Name': encodeURIComponent(f.name || `partage-${batch}-${i}`),
+            'X-Vault-LastModified': String(f.lastModified || Date.now())
           }
         })
       );

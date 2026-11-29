@@ -371,10 +371,106 @@ export async function uploadEncryptedFile(fileId, arrayBuffer) {
   await s3Upload(`files/${fileId}.enc`, encrypted);
 }
 
-export async function downloadDecryptedFile(fileId) {
+// --- GROS FICHIERS : CHIFFREMENT PAR BLOCS (une tranche du fichier en RAM à la fois) ---
+// Chaque bloc est un objet S3 indépendant chiffré en AES-GCM. L'id du fichier, l'index et le nombre total de blocs
+// sont liés au chiffrement (données authentifiées) : un bloc ne peut ni être déplacé, ni réordonné, ni tronqué.
+export const CHUNK_SIZE = 8 * 1024 * 1024;
+
+export function chunkKey(fileId, index) {
+  return `files/${fileId}.c${String(index).padStart(5, '0')}.enc`;
+}
+
+const chunkAad = (fileId, index, total) => new TextEncoder().encode(`${fileId}:${index}:${total}`);
+
+async function encryptChunk(plainBuffer, fileId, index, total) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: chunkAad(fileId, index, total) },
+    masterKey,
+    plainBuffer
+  );
+  const combined = new Uint8Array(12 + ciphertext.byteLength);
+  combined.set(iv, 0);
+  combined.set(new Uint8Array(ciphertext), 12);
+  return combined;
+}
+
+async function decryptChunk(combinedBuffer, fileId, index, total) {
+  const data = new Uint8Array(combinedBuffer);
+  return crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: data.slice(0, 12), additionalData: chunkAad(fileId, index, total) },
+    masterKey,
+    data.slice(12)
+  );
+}
+
+function putWithProgress(url, body, onProgress, signal) {
+  return new Promise((resolve, reject) => {
+    const abortError = () => Object.assign(new Error('Envoi annulé'), { name: 'AbortError' });
+    if (signal?.aborted) return reject(abortError());
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    xhr.timeout = 5 * 60 * 1000;
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded, e.total); };
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300)
+      ? resolve()
+      : reject(new Error(`Échec upload S3 (${xhr.status})`));
+    xhr.onerror = () => reject(new Error('Erreur réseau pendant l’envoi'));
+    xhr.ontimeout = () => reject(new Error('Délai dépassé pendant l’envoi'));
+    if (signal) {
+      signal.addEventListener('abort', () => { xhr.abort(); reject(abortError()); }, { once: true });
+    }
+    xhr.send(body);
+  });
+}
+
+async function presignedPut(fileKey, body, onProgress, signal) {
+  const { url } = await apiCall({ action: 'presign', operation: 'put', fileKey });
+  await putWithProgress(url, body, onProgress, signal);
+}
+
+// Fichier court : un seul objet, format historique (compatible avec les fichiers déjà dans le coffre)
+export async function uploadSingleFile(fileId, file, { onProgress, signal } = {}) {
+  const encrypted = await encryptData(masterKey, await file.arrayBuffer());
+  await presignedPut(`files/${fileId}.enc`, encrypted, onProgress, signal);
+}
+
+// Un bloc d'un gros fichier : lecture de la tranche, chiffrement, envoi (renvoyable indépendamment)
+export async function uploadFileChunk(fileId, file, index, total, { onProgress, signal } = {}) {
+  const start = index * CHUNK_SIZE;
+  const plain = await file.slice(start, Math.min(start + CHUNK_SIZE, file.size)).arrayBuffer();
+  const encrypted = await encryptChunk(plain, fileId, index, total);
+  await presignedPut(chunkKey(fileId, index), encrypted, onProgress, signal);
+}
+
+export async function downloadDecryptedFile(fileId, meta = null) {
+  if (meta && meta.chunks) {
+    const out = new Uint8Array(meta.size);
+    let offset = 0;
+    for (let i = 0; i < meta.chunks; i++) {
+      const enc = await s3Download(chunkKey(fileId, i));
+      if (!enc) throw new Error(`Bloc ${i + 1}/${meta.chunks} introuvable.`);
+      const plain = new Uint8Array(await decryptChunk(enc, fileId, i, meta.chunks));
+      out.set(plain, offset);
+      offset += plain.byteLength;
+    }
+    return out.buffer;
+  }
   const enc = await s3Download(`files/${fileId}.enc`);
   if (!enc) throw new Error('Fichier introuvable.');
   return decryptData(masterKey, enc);
+}
+
+export async function deleteStoredFile(fileId, meta = null) {
+  if (meta && meta.chunks) {
+    for (let i = 0; i < meta.chunks; i++) await s3Delete(chunkKey(fileId, i));
+    return;
+  }
+  await s3Delete(`files/${fileId}.enc`);
+}
+
+export async function deleteChunks(fileId, indices) {
+  for (const i of indices) await s3Delete(chunkKey(fileId, i)).catch(() => {});
 }
 
 export async function exportRawMasterKeyB64() {

@@ -2593,13 +2593,12 @@ async function sendNoteToQuickNotification(noteItem, { auto = false } = {}) {
 
   // 2. Notification système Android / OS via Web Notifications + Service Worker
   if (!('Notification' in window)) {
-    if (!auto) alert('Les notifications ne sont pas supportées par ce navigateur.');
+    alert('Les notifications ne sont pas supportées par ce navigateur.');
     return;
   }
 
   if (Notification.permission !== 'granted') {
-    // Envoi automatique à la copie : on n'interrompt pas l'utilisateur avec la fenêtre d'autorisation
-    if (!auto) openNotifPermModal(noteItem);
+    openNotifPermModal(noteItem);
     return;
   }
 
@@ -2616,7 +2615,6 @@ async function sendNoteToQuickNotification(noteItem, { auto = false } = {}) {
           tag: `vault-quick-${noteItem.id}-${s.index}`,
           renotify: true,
           silent: true,
-          vibrate: [],
           requireInteraction: false,
           data: { entryId: noteItem.id, fieldIndex: s.index },
           actions: [{ action: `copy_${s.index}`, title: 'Copier' }]
@@ -2649,7 +2647,7 @@ async function sendNoteToQuickNotification(noteItem, { auto = false } = {}) {
     if (status && !auto) status.textContent = '🔔 Notification envoyée sur votre appareil (expire dans 60s).';
   } catch (err) {
     if (status) status.textContent = 'Erreur notification : ' + err.message;
-    if (!auto) alert('Impossible d’envoyer la notification : ' + err.message);
+    alert('Impossible d’envoyer la notification : ' + err.message);
   }
 }
 

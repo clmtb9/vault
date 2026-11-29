@@ -169,7 +169,7 @@
     }
     .file-meta { min-width: 0; flex: 1; }
     .file-title {
-      font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      font-size: 14px; font-weight: 500; word-break: break-word; overflow-wrap: anywhere;
     }
     .file-sub {
       font-size: 12px; color: var(--text-muted); display: flex; flex-wrap: wrap;
@@ -311,7 +311,7 @@
     }
     .dl-banner-meta { min-width: 0; flex: 1; }
     .dl-banner-cat { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.85; font-weight: 500; }
-    .dl-banner-title { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dl-banner-title { font-size: 16px; font-weight: 700; word-break: break-word; overflow-wrap: anywhere; }
 
     .dl-fields-card {
       background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
@@ -530,7 +530,7 @@
   <div id="open-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
-        <h2 id="open-modal-title" style="margin:0; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Document</h2>
+        <h2 id="open-modal-title" style="margin:0; font-size:16px; word-break:break-word; overflow-wrap:anywhere;">Document</h2>
         <button id="btn-close-open-modal" class="icon-btn">✕</button>
       </div>
       <div id="preview-container" class="preview-box" role="button" tabindex="0" aria-label="Ouvrir l’aperçu complet"></div>
@@ -576,7 +576,7 @@
   <div id="view-note-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="modal-header">
-        <h2 id="view-note-title" style="margin:0; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Note sécurisée</h2>
+        <h2 id="view-note-title" style="margin:0; font-size:16px; word-break:break-word; overflow-wrap:anywhere;">Note sécurisée</h2>
         <button id="btn-close-view-note" class="icon-btn">✕</button>
       </div>
 

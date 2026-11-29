@@ -938,8 +938,11 @@ function renderFiles() {
     main.onclick = () => isNote ? openViewNoteModal(f) : openDocumentModal(f);
 
     const tagsHtml = (f.tags || []).map(t => `<span class="tag-chip">#${t}</span>`).join('');
+    const filledSecretsCount = isNote
+      ? (f.secrets || []).filter(s => String(s.value || '').trim() !== '').length
+      : 0;
     const subMeta = isNote
-      ? `• ${(f.secrets && f.secrets.length > 0) ? `${f.secrets.length} champ(s)` : 'Note chiffrée'}`
+      ? `• ${filledSecretsCount > 0 ? `${filledSecretsCount} champ(s)` : 'Note chiffrée'}`
       : `• ${formatFileSize(f.size)}`;
 
     const ocrBadgeHtml = (!isNote && f.ocrText)
@@ -970,18 +973,6 @@ function renderFiles() {
 
     const actions = document.createElement('div');
     actions.className = 'file-actions';
-
-    if (isNote && f.secrets && f.secrets.length > 0) {
-      const btnQuickCopy = document.createElement('button');
-      btnQuickCopy.className = 'icon-btn';
-      btnQuickCopy.textContent = '📋';
-      btnQuickCopy.title = `Copier ${f.secrets[0].label || 'le secret'}`;
-      btnQuickCopy.onclick = async (e) => {
-        e.stopPropagation();
-        await copyToClipboard(f.secrets[0].value, btnQuickCopy, '✅');
-      };
-      actions.appendChild(btnQuickCopy);
-    }
 
     const btnEdit = document.createElement('button');
     btnEdit.className = 'icon-btn';
@@ -1297,9 +1288,27 @@ function renderLightMarkdown(md) {
   return html.join('');
 }
 
+function formatNirPattern(str) {
+  const clean = String(str || '').replace(/\s+/g, '');
+  if (!clean) return '';
+  // Formatage en blocs : 1 - 2 - 2 - 3 - 3 - 3 (* ** ** *** *** ***)
+  const lens = [1, 2, 2, 3, 3, 3];
+  const parts = [];
+  let pos = 0;
+  for (const len of lens) {
+    if (pos >= clean.length) break;
+    parts.push(clean.slice(pos, pos + len));
+    pos += len;
+  }
+  if (pos < clean.length) {
+    parts.push(clean.slice(pos));
+  }
+  return parts.join(' ');
+}
+
 function formatDashlaneFieldValue(sec, revealed) {
   const raw = String(sec.value || '').trim();
-  if (!raw) return '—';
+  if (!raw) return '';
   const lbl = (sec.label || '').toLowerCase();
   const isCard = sec.format === 'card' || lbl.includes('numéro de carte');
   const isIban = sec.format === 'iban' || lbl.includes('iban');
@@ -1310,15 +1319,17 @@ function formatDashlaneFieldValue(sec, revealed) {
       const clean = raw.replace(/\s+/g, '');
       return `•••• •••• •••• ${clean.slice(-4)}`;
     }
+    if (isNir) {
+      return '* ** ** *** *** ***';
+    }
     return '••••••••••••';
   }
 
   if (isCard || isIban) {
     return raw.replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim();
   }
-  if (isNir && /^\d{13,15}$/.test(raw.replace(/\s+/g, ''))) {
-    const c = raw.replace(/\s+/g, '');
-    return `${c.slice(0, 1)} ${c.slice(1, 3)} ${c.slice(3, 5)} ${c.slice(5, 7)} ${c.slice(7, 10)} ${c.slice(10, 13)}${c.length > 13 ? ' ' + c.slice(13) : ''}`;
+  if (isNir) {
+    return formatNirPattern(raw);
   }
   return raw;
 }
@@ -1347,7 +1358,8 @@ function openViewNoteModal(noteItem) {
   const secretsContainer = document.getElementById('view-note-secrets');
   if (secretsContainer) {
     secretsContainer.innerHTML = '';
-    const secrets = Array.isArray(noteItem.secrets) ? noteItem.secrets : [];
+    const secrets = (Array.isArray(noteItem.secrets) ? noteItem.secrets : [])
+      .filter(sec => String(sec.value || '').trim() !== '');
     if (secrets.length > 0) {
       secretsContainer.classList.remove('hidden');
       secrets.forEach((sec) => {

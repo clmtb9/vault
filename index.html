@@ -410,6 +410,33 @@
     .note-attachment-actions {
       display: flex; align-items: center; gap: 4px; flex-shrink: 0;
     }
+
+    /* Overlay rond de chargement avec flou en arrière-plan */
+    .loading-overlay {
+      position: fixed; inset: 0; z-index: 350;
+      background: rgba(0, 0, 0, 0.32);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 14px; padding: 20px; text-align: center;
+    }
+    .loading-spinner {
+      width: 44px; height: 44px;
+      border-radius: 50%;
+      border: 3.5px solid rgba(255, 255, 255, 0.25);
+      border-top-color: var(--accent);
+      animation: vault-spin 0.75s linear infinite;
+    }
+    .loading-label {
+      font-size: 13.5px; font-weight: 500; color: #fff;
+      background: rgba(20, 20, 20, 0.75);
+      padding: 6px 14px; border-radius: 999px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+      max-width: 88vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    @keyframes vault-spin {
+      to { transform: rotate(360deg); }
+    }
     .markdown-body {
       position: relative;
       font-size: 14px; line-height: 1.6; color: var(--text);
@@ -684,6 +711,12 @@
 
       <button id="btn-save-note" class="primary full-width">🔒 Chiffrer et enregistrer</button>
     </div>
+  </div>
+
+  <!-- OVERLAY DE CHARGEMENT / DÉCHIFFREMENT AVEC FLOU -->
+  <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
+    <div class="loading-spinner"></div>
+    <div id="loading-overlay-text" class="loading-label">Chargement...</div>
   </div>
 
   <script type="module" src="./app.js"></script>

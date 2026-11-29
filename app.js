@@ -30,6 +30,17 @@ let tesseractLib = null;
 let tesseractWorkerPromise = null;
 let isOcrIndexing = false;
 
+function showLoadingOverlay(message = 'Chargement...') {
+  const overlay = document.getElementById('loading-overlay');
+  const label = document.getElementById('loading-overlay-text');
+  if (label) label.textContent = message;
+  overlay?.classList.remove('hidden');
+}
+
+function hideLoadingOverlay() {
+  document.getElementById('loading-overlay')?.classList.add('hidden');
+}
+
 // --- GESTION DU BOUTON RETOUR (NAVIGATION MODALES & CONFIRMATION FERMETURE) ---
 function initBackNavigationGuard() {
   window.history.replaceState({ vaultGuard: 'root' }, '');
@@ -737,8 +748,13 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
   const status = document.getElementById('login-status');
   const pinInput = document.getElementById('login-pin-input');
   try {
-    await unlockWithLocalPin(pinInput.value, (msg) => { status.textContent = msg; });
+    showLoadingOverlay('Vérification du code PIN...');
+    await unlockWithLocalPin(pinInput.value, (msg) => {
+      status.textContent = msg;
+      showLoadingOverlay(msg);
+    });
     status.textContent = 'Chargement du coffre...';
+    showLoadingOverlay('Déchiffrement du coffre...');
     await loadVault();
     pinInput.value = '';
     status.textContent = '';
@@ -746,6 +762,8 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
     document.getElementById('vault-view')?.classList.remove('hidden');
   } catch (err) {
     status.textContent = 'Erreur : ' + err.message;
+  } finally {
+    hideLoadingOverlay();
   }
 });
 
@@ -757,8 +775,13 @@ async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
   isBioUnlockInProgress = true;
   const status = document.getElementById('login-status');
   try {
-    await unlockWithBiometrics((msg) => { status.textContent = msg; });
+    showLoadingOverlay('Authentification biométrique...');
+    await unlockWithBiometrics((msg) => {
+      status.textContent = msg;
+      showLoadingOverlay(msg);
+    });
     status.textContent = 'Chargement du coffre...';
+    showLoadingOverlay('Déchiffrement du coffre...');
     await loadVault();
     status.textContent = '';
     document.getElementById('login-view')?.classList.add('hidden');
@@ -771,6 +794,7 @@ async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
     }
   } finally {
     isBioUnlockInProgress = false;
+    hideLoadingOverlay();
   }
 }
 
@@ -1107,6 +1131,7 @@ async function openDocumentModal(fileMeta) {
   const status = document.getElementById('vault-status');
   try {
     status.textContent = `Déchiffrement de ${fileMeta.name}...`;
+    showLoadingOverlay(`Déchiffrement de ${fileMeta.name}...`);
     const decBuffer = await downloadDecryptedFile(fileMeta.id);
     const mime = inferMimeType(fileMeta);
     const blob = new Blob([decBuffer], { type: mime });
@@ -1234,6 +1259,8 @@ async function openDocumentModal(fileMeta) {
     document.getElementById('open-modal')?.classList.remove('hidden');
   } catch (e) {
     status.textContent = 'Erreur : ' + e.message;
+  } finally {
+    hideLoadingOverlay();
   }
 }
 
@@ -1591,6 +1618,7 @@ function openViewNoteModal(noteItem) {
           const status = document.getElementById('vault-status');
           try {
             status.textContent = `Déchiffrement de ${att.name}...`;
+            showLoadingOverlay(`Déchiffrement de ${att.name}...`);
             const decBuffer = await downloadDecryptedFile(att.id);
             const blob = new Blob([decBuffer], { type: mime });
             if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
@@ -1599,6 +1627,8 @@ function openViewNoteModal(noteItem) {
             await openFileViewer(att, mime, decBuffer);
           } catch (err) {
             status.textContent = 'Erreur : ' + err.message;
+          } finally {
+            hideLoadingOverlay();
           }
         };
 
@@ -1621,6 +1651,7 @@ function openViewNoteModal(noteItem) {
           const status = document.getElementById('vault-status');
           try {
             status.textContent = `Déchiffrement de ${att.name}...`;
+            showLoadingOverlay(`Déchiffrement de ${att.name}...`);
             const decBuffer = await downloadDecryptedFile(att.id);
             const blob = new Blob([decBuffer], { type: mime });
             const url = URL.createObjectURL(blob);
@@ -1634,6 +1665,8 @@ function openViewNoteModal(noteItem) {
             status.textContent = '';
           } catch (err) {
             status.textContent = 'Erreur : ' + err.message;
+          } finally {
+            hideLoadingOverlay();
           }
         };
 

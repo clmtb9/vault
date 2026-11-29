@@ -19,7 +19,7 @@ import { configureUploadQueue, enqueueFiles, showInterruptedUploads } from './up
 import { findDatesInText, extractTemplateFields, supportsOcrFill } from './ocr-fields.js';
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/vault/sw.js').then(reg => reg.update()).catch(() => {});
+  navigator.serviceWorker.register('/vault/sw.js', { updateViaCache: 'none' }).then(reg => reg.update()).catch(() => {});
 }
 
 let vaultData = { folders: [], files: [] };

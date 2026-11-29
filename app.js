@@ -1522,13 +1522,30 @@ function maybePromptNotificationPermissionOnFirstLaunch() {
 
 function requestNotificationPermissionCompat() {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val || Notification.permission || 'denied');
+    };
+    const timer = setTimeout(() => finish(Notification.permission || 'default'), 3500);
     try {
-      const res = Notification.requestPermission((cbPerm) => resolve(cbPerm));
+      const res = Notification.requestPermission((cbPerm) => {
+        clearTimeout(timer);
+        finish(cbPerm);
+      });
       if (res && typeof res.then === 'function') {
-        res.then(resolve).catch(() => resolve(Notification.permission || 'denied'));
+        res.then((p) => {
+          clearTimeout(timer);
+          finish(p);
+        }).catch(() => {
+          clearTimeout(timer);
+          finish(Notification.permission || 'denied');
+        });
       }
     } catch (_) {
-      resolve(Notification.permission || 'denied');
+      clearTimeout(timer);
+      finish(Notification.permission || 'denied');
     }
   });
 }

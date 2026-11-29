@@ -1497,10 +1497,13 @@ function openViewNoteModal(noteItem) {
   const tpl = NOTE_TEMPLATES.find(t => t.id === noteItem.templateId) || NOTE_TEMPLATES.find(t => t.id === 'libre');
   const bannerColor = noteItem.color || tpl?.color || '#0e6472';
   const bannerIcon = tpl?.icon || ((noteItem.secrets && noteItem.secrets.length > 0) ? '🔐' : '🗒️');
-  const bannerCat = tpl?.category || 'Note sécurisée';
+  const rawCategory = tpl?.category || 'Note sécurisée';
+  const catParts = rawCategory.split('•').map(s => s.trim()).filter(Boolean);
+  const topCategoryLabel = (catParts[0] || 'Note sécurisée').toUpperCase();
+  const elementTypeLabel = (catParts[1] || tpl?.title || catParts[0] || 'Note sécurisée').toUpperCase();
 
   const titleEl = document.getElementById('view-note-title');
-  if (titleEl) titleEl.textContent = noteItem.name;
+  if (titleEl) titleEl.textContent = topCategoryLabel;
 
   const bannerEl = document.getElementById('view-note-banner');
   if (bannerEl) {
@@ -1508,7 +1511,7 @@ function openViewNoteModal(noteItem) {
     bannerEl.innerHTML = `
       <div class="dl-banner-icon">${bannerIcon}</div>
       <div class="dl-banner-meta">
-        <div class="dl-banner-cat">${escapeHtml(bannerCat)}</div>
+        <div class="dl-banner-cat">${escapeHtml(elementTypeLabel)}</div>
         <div class="dl-banner-title">${escapeHtml(noteItem.name)}</div>
       </div>
     `;

@@ -488,6 +488,12 @@
       font-size: 10px; padding: 1px 6px; border-radius: 4px;
       background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-muted);
     }
+    .expiry-badge {
+      font-size: 10px; padding: 1px 6px; border-radius: 4px;
+      background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-muted);
+    }
+    .expiry-badge.warn, .expiry-badge.expired { background: var(--danger-bg); border-color: transparent; color: var(--danger); }
+    #edit-file-expiry-auto { font-size: 11px; }
     .template-chips {
       display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px;
     }
@@ -660,6 +666,14 @@
       <select id="edit-file-folder" style="margin: 4px 0 12px;"></select>
       <label style="font-size:12px; color:var(--text-muted);">Tags (séparés par des virgules)</label>
       <input id="edit-file-tags" type="text" placeholder="ex: impots, 2026, urgent" style="margin: 4px 0 16px;" />
+      <div id="edit-file-expiry-wrap" class="hidden">
+        <label style="font-size:12px; color:var(--text-muted);">Date d'expiration <span id="edit-file-expiry-auto" class="hidden">· détectée automatiquement</span></label>
+        <div style="display:flex; gap:8px; align-items:center; margin: 4px 0 16px;">
+          <input id="edit-file-expiry" type="date" style="flex:1; margin:0;" />
+          <button type="button" id="btn-clear-expiry" class="icon-btn" title="Retirer la date d'expiration" aria-label="Retirer la date d'expiration">✕</button>
+        </div>
+      </div>
+      <button type="button" id="btn-show-expiry" class="hidden" style="margin: -4px 0 16px; font-size:13px;">＋ Ajouter une date d'expiration</button>
       <button id="btn-save-file-meta" class="primary full-width">Enregistrer</button>
     </div>
   </div>

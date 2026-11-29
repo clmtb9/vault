@@ -634,6 +634,7 @@ async function indexMissingOcrFiles() {
         status.textContent = `Indexation OCR (${i + 1}/${unindexed.length}) : ${msg}`;
       });
       f.ocrText = text || '';
+      applyAutoExpiry(f);
       await saveVault();
       renderFiles();
     }
@@ -647,6 +648,206 @@ async function indexMissingOcrFiles() {
 }
 
 document.getElementById('btn-ocr-index')?.addEventListener('click', indexMissingOcrFiles);
+
+// --- DATES D'EXPIRATION & RAPPELS ---
+const MONTHS_FR = {
+  janv: 1, janvier: 1, févr: 2, fevr: 2, février: 2, fevrier: 2, mars: 3, avr: 4, avril: 4, mai: 5, juin: 6,
+  juil: 7, juillet: 7, août: 8, aout: 8, sept: 9, septembre: 9, oct: 10, octobre: 10, nov: 11, novembre: 11,
+  déc: 12, dec: 12, décembre: 12, decembre: 12
+};
+const DATE_RE = /\b(\d{1,2})\s?[\/.\-]\s?(\d{1,2})\s?[\/.\-]\s?(\d{4}|\d{2})\b|\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})(?:er)?\s+(janv(?:ier)?|févr(?:ier)?|fevr(?:ier)?|mars|avr(?:il)?|mai|juin|juil(?:let)?|août|aout|sept(?:embre)?|oct(?:obre)?|nov(?:embre)?|déc(?:embre)?|dec(?:embre)?)\.?\s+(\d{4})\b/gi;
+const EXPIRY_KEYWORD_RE = /date\s+d['’]?\s*expiration|expir(?:e|es|ation|y)\b|valable\s+jusqu|valide\s+jusqu|valid\s+(?:until|through)|jusqu['’]\s*au|fin\s+de\s+validit[ée]|date\s+de\s+fin|date\s+limite|[ée]ch[ée]ance/gi;
+const IDENTITY_DOC_RE = /passeport|passport|carte\s+(?:nationale\s+)?d['’]\s*identit|permis\s+de\s+conduire|titre\s+de\s+s[ée]jour|\bvisa\b/i;
+const EXPIRY_HINT_RE = /passeport|passport|identit|permis|s[ée]jour|visa|assurance|contrat|attestation|carte\s+grise|garantie|abonnement|expir|valable|valide|[ée]ch[ée]ance|validit[ée]/i;
+const EXPIRY_KEYWORD_WINDOW = 60;
+
+function toIsoDate(y, m, d) {
+  if (y < 100) y += 2000;
+  if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function findDatesInText(text) {
+  const found = [];
+  for (const m of text.matchAll(DATE_RE)) {
+    let iso = null;
+    if (m[1]) iso = toIsoDate(parseInt(m[3], 10), parseInt(m[2], 10), parseInt(m[1], 10));
+    else if (m[4]) iso = toIsoDate(parseInt(m[4], 10), parseInt(m[5], 10), parseInt(m[6], 10));
+    else if (m[7]) iso = toIsoDate(parseInt(m[9], 10), MONTHS_FR[m[8].toLowerCase().replace('.', '')], parseInt(m[7], 10));
+    if (iso) found.push({ index: m.index, iso });
+  }
+  return found;
+}
+
+function detectExpiryDate(text, name = '') {
+  const source = String(text || '');
+  if (!source) return null;
+  const dates = findDatesInText(source);
+  if (dates.length === 0) return null;
+
+  // 1. Date située juste après un mot-clé d'expiration ("valable jusqu'au", "date d'expiration"...)
+  const candidates = [];
+  for (const kw of source.matchAll(EXPIRY_KEYWORD_RE)) {
+    const end = kw.index + kw[0].length;
+    const next = dates.find(d => d.index >= end - 1 && d.index - end <= EXPIRY_KEYWORD_WINDOW);
+    if (next) candidates.push(next.iso);
+  }
+  if (candidates.length > 0) return candidates.sort().pop();
+
+  // 2. Pièce d'identité sans mot-clé exploitable : la date la plus lointaine est l'expiration
+  if (IDENTITY_DOC_RE.test(`${name} ${source.slice(0, 3000)}`)) {
+    const maxYear = new Date().getFullYear() + 25;
+    const plausible = dates.map(d => d.iso).filter(iso => parseInt(iso.slice(0, 4), 10) <= maxYear);
+    if (plausible.length > 0) return plausible.sort().pop();
+  }
+  return null;
+}
+
+function applyAutoExpiry(fileMeta) {
+  if (fileMeta.kind === 'note' || fileMeta.expiryManual || fileMeta.expiresAt || fileMeta.expiryScanned) return false;
+  if (typeof fileMeta.ocrText !== 'string') return false;
+  fileMeta.expiryScanned = true;
+  const iso = detectExpiryDate(fileMeta.ocrText, fileMeta.name);
+  if (iso) {
+    fileMeta.expiresAt = iso;
+    fileMeta.expiryAuto = true;
+  }
+  return true;
+}
+
+function shouldShowExpiryField(fileMeta) {
+  if (fileMeta.expiresAt) return true;
+  return EXPIRY_HINT_RE.test(`${fileMeta.name || ''} ${(fileMeta.ocrText || '').slice(0, 3000)}`);
+}
+
+function daysUntil(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((new Date(y, m - 1, d) - today) / 86400000);
+}
+
+function formatIsoDateFr(iso) {
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+// Paliers de rappel : 30 j, 7 j, 1 j avant, puis le jour même / après expiration
+function expiryStageFor(days) {
+  if (days <= 0) return 0;
+  if (days <= 1) return 1;
+  if (days <= 7) return 7;
+  if (days <= 30) return 30;
+  return null;
+}
+
+function describeExpiry(days) {
+  if (days < 0) return `a expiré il y a ${-days} jour${-days > 1 ? 's' : ''}`;
+  if (days === 0) return 'expire aujourd’hui';
+  if (days === 1) return 'expire demain';
+  return `expire dans ${days} jours`;
+}
+
+function createExpiryBadgeHtml(fileMeta) {
+  if (!fileMeta.expiresAt) return '';
+  const days = daysUntil(fileMeta.expiresAt);
+  if (days < 0) return `<span class="expiry-badge expired">⛔ Expiré le ${formatIsoDateFr(fileMeta.expiresAt)}</span>`;
+  if (days <= 30) return `<span class="expiry-badge warn">⏰ ${days === 0 ? 'Expire aujourd’hui' : `Expire dans ${days} j`}</span>`;
+  return `<span class="expiry-badge">📅 Exp. ${formatIsoDateFr(fileMeta.expiresAt)}</span>`;
+}
+
+// Le planning est stocké en clair (id + échéance, sans nom ni contenu) pour que le Service Worker
+// puisse rappeler les échéances en arrière-plan sans que le coffre soit déverrouillé.
+const EXPIRY_CACHE = 'vault-expiry-meta';
+const EXPIRY_URL = '/vault/expiry-schedule.json';
+
+async function readExpirySchedule() {
+  try {
+    const cache = await caches.open(EXPIRY_CACHE);
+    const res = await cache.match(EXPIRY_URL);
+    const data = res ? await res.json() : null;
+    return data && Array.isArray(data.items) ? data : { items: [] };
+  } catch (_) {
+    return { items: [] };
+  }
+}
+
+async function writeExpirySchedule(schedule) {
+  const cache = await caches.open(EXPIRY_CACHE);
+  await cache.put(EXPIRY_URL, new Response(JSON.stringify(schedule), { headers: { 'Content-Type': 'application/json' } }));
+}
+
+async function syncExpirySchedule() {
+  if (!('caches' in window)) return { items: [] };
+  const previous = await readExpirySchedule();
+  const items = vaultData.files
+    .filter(f => f.expiresAt)
+    .map(f => {
+      const old = previous.items.find(i => i.id === f.id && i.due === f.expiresAt);
+      return { id: f.id, due: f.expiresAt, stage: old ? old.stage : 999 };
+    });
+  const schedule = { items };
+  await writeExpirySchedule(schedule);
+  return schedule;
+}
+
+async function registerExpiryBackgroundCheck() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (!('periodicSync' in reg)) return;
+    const perm = await navigator.permissions.query({ name: 'periodic-background-sync' });
+    if (perm.state === 'granted') {
+      await reg.periodicSync.register('vault-expiry-check', { minInterval: 12 * 60 * 60 * 1000 });
+    }
+  } catch (_) {}
+}
+
+async function autoDetectExpiries() {
+  let changed = false;
+  vaultData.files.forEach((f) => { if (applyAutoExpiry(f)) changed = true; });
+  if (changed) {
+    await saveVault();
+    renderFiles();
+  }
+}
+
+async function checkExpiryReminders() {
+  try {
+    const schedule = await syncExpirySchedule();
+    const canNotify = 'Notification' in window && Notification.permission === 'granted';
+    const reg = canNotify ? await ensureServiceWorkerRegistration() : null;
+    let dirty = false;
+
+    for (const item of schedule.items) {
+      const stage = expiryStageFor(daysUntil(item.due));
+      if (stage === null || stage >= item.stage) continue;
+      const fileMeta = vaultData.files.find(f => f.id === item.id);
+      if (!fileMeta) continue;
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(`⏰ ${fileMeta.name}`, {
+          body: `Ce document ${describeExpiry(daysUntil(item.due))} (${formatIsoDateFr(item.due)}).`,
+          tag: `vault-expiry-${item.id}`,
+          data: { entryId: item.id },
+          icon: 'icon-192.png'
+        });
+        item.stage = stage;
+        dirty = true;
+      }
+    }
+    if (dirty) await writeExpirySchedule(schedule);
+    if (canNotify) registerExpiryBackgroundCheck();
+  } catch (err) {
+    console.warn('Rappels d’expiration ignorés', err);
+  }
+}
+
+async function runAfterUnlockTasks() {
+  await autoDetectExpiries();
+  await checkExpiryReminders();
+  await importPendingSharedFiles();
+}
 
 async function openFileViewer(fileMeta, mime, decBuffer) {
   const modal = document.getElementById('file-viewer-modal');
@@ -748,6 +949,7 @@ async function loadVault() {
 
 async function saveVault() {
   await writeEncryptedJson('index.json.enc', vaultData);
+  try { await syncExpirySchedule(); } catch (_) {}
 }
 
 // --- DÉVERROUILLAGE PAR PIN PC ---
@@ -768,7 +970,7 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
     status.textContent = '';
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
-    importPendingSharedFiles();
+    runAfterUnlockTasks();
     maybePromptNotificationPermissionOnFirstLaunch();
   } catch (err) {
     status.textContent = 'Erreur : ' + err.message;
@@ -796,7 +998,7 @@ async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
     status.textContent = '';
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
-    importPendingSharedFiles();
+    runAfterUnlockTasks();
     maybePromptNotificationPermissionOnFirstLaunch();
   } catch (e) {
     if (silentOnFail) {
@@ -1049,6 +1251,7 @@ function createItemRow(f, terms) {
   const ocrBadgeHtml = (!isNote && f.ocrText)
     ? `<span class="ocr-badge" title="Texte indexé pour la recherche OCR">🔎 OCR</span>`
     : '';
+  const expiryBadgeHtml = isNote ? '' : createExpiryBadgeHtml(f);
 
   const snippetText = (terms.length > 0 && f.ocrText)
     ? getOcrMatchSnippet(f.ocrText, terms)
@@ -1065,6 +1268,7 @@ function createItemRow(f, terms) {
         <span>${f.date}</span>
         <span>${subMeta}</span>
         ${ocrBadgeHtml}
+        ${expiryBadgeHtml}
         ${folder ? `<span class="tag-folder">📁 ${folder.name}</span>` : ''}
         ${tagsHtml}
       </div>
@@ -1222,6 +1426,7 @@ async function openDocumentModal(fileMeta) {
         <div class="details-value">${formatFileSize(fileMeta.size)}</div>
         <div class="details-label">Ajouté le</div>
         <div class="details-value">${escapeHtml(fileMeta.date)}</div>
+        ${fileMeta.expiresAt ? `<div class="details-label">Expire le</div><div class="details-value">${escapeHtml(formatIsoDateFr(fileMeta.expiresAt))}${fileMeta.expiryAuto ? ' (détectée)' : ''}</div>` : ''}
       `;
     }
 
@@ -1328,6 +1533,30 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
   const tagsInput = document.getElementById('edit-file-tags');
   if (tagsInput) tagsInput.value = (firstMeta.tags || []).join(', ');
 
+  // Date d'expiration : champ affiché seulement si une date existe déjà / est détectée, ou si le document s'y prête
+  const expiryWrap = document.getElementById('edit-file-expiry-wrap');
+  const expiryInput = document.getElementById('edit-file-expiry');
+  const expiryAutoLabel = document.getElementById('edit-file-expiry-auto');
+  const showExpiryBtn = document.getElementById('btn-show-expiry');
+  const clearExpiryBtn = document.getElementById('btn-clear-expiry');
+  const revealExpiry = () => {
+    expiryWrap?.classList.remove('hidden');
+    showExpiryBtn?.classList.add('hidden');
+  };
+  expiryWrap?.classList.add('hidden');
+  showExpiryBtn?.classList.add('hidden');
+  expiryAutoLabel?.classList.toggle('hidden', !(firstMeta.expiryAuto && firstMeta.expiresAt));
+  if (expiryInput) expiryInput.value = firstMeta.expiresAt || '';
+  if (!isBatch && firstMeta.kind !== 'note') {
+    if (shouldShowExpiryField(firstMeta)) revealExpiry();
+    else showExpiryBtn?.classList.remove('hidden');
+  }
+  if (showExpiryBtn) showExpiryBtn.onclick = () => { revealExpiry(); expiryInput?.focus(); };
+  if (clearExpiryBtn) clearExpiryBtn.onclick = () => {
+    if (expiryInput) expiryInput.value = '';
+    expiryAutoLabel?.classList.add('hidden');
+  };
+
   const select = document.getElementById('edit-file-folder');
   if (select) {
     select.innerHTML = '<option value="">Non classé</option>';
@@ -1355,6 +1584,17 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
         item.folderId = chosenFolder;
         item.tags = [...chosenTags];
       });
+
+      if (!isBatch && expiryInput && !expiryWrap?.classList.contains('hidden')) {
+        const chosenExpiry = expiryInput.value || '';
+        if (chosenExpiry !== (firstMeta.expiresAt || '')) {
+          // Modification manuelle : la détection automatique ne l'écrasera plus
+          firstMeta.expiryManual = true;
+          firstMeta.expiryAuto = false;
+          if (chosenExpiry) firstMeta.expiresAt = chosenExpiry;
+          else delete firstMeta.expiresAt;
+        }
+      }
 
       document.getElementById('edit-file-modal')?.classList.add('hidden');
       const status = document.getElementById('vault-status');
@@ -1705,13 +1945,15 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', async (event) => {
     const msg = event.data;
     if (!msg || msg.type !== 'VAULT_NOTIF_ACTION') return;
-    const noteItem = vaultData.files.find(f => f.id === msg.entryId && f.kind === 'note');
+    const noteItem = vaultData.files.find(f => f.id === msg.entryId);
     if (!noteItem) return;
 
     if (!msg.action) {
-      openViewNoteModal(noteItem);
+      if (noteItem.kind === 'note') openViewNoteModal(noteItem);
+      else openDocumentModal(noteItem);
       return;
     }
+    if (noteItem.kind !== 'note') return;
 
     if (!Array.isArray(noteItem.secrets)) return;
     let targetIndex = 0;
@@ -2578,6 +2820,7 @@ async function addFilesToVault(files) {
       newEntry.ocrText = await extractSearchableText(buffer, mime, file.name, (msg) => {
         status.textContent = `${prefix}${msg}`;
       });
+      applyAutoExpiry(newEntry);
     }
 
     vaultData.files.unshift(newEntry);

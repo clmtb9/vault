@@ -1,5 +1,7 @@
-const CACHE_NAME = 'vault-clmtb9-v38';
+const CACHE_NAME = 'vault-clmtb9-v39';
 const SHARE_INBOX = 'vault-share-inbox';
+const EXPIRY_CACHE = 'vault-expiry-meta';
+const EXPIRY_URL = '/vault/expiry-schedule.json';
 const SHARE_PATH = '/vault/share-target';
 
 self.addEventListener('install', (e) => {
@@ -9,10 +11,57 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== SHARE_INBOX).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => ![CACHE_NAME, SHARE_INBOX, EXPIRY_CACHE].includes(k)).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
+});
+
+// Rappels d'expiration en arrière-plan : le planning ne contient que des ids et des dates (le coffre reste chiffré),
+// la notification est donc volontairement générique.
+function expiryDaysUntil(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((new Date(y, m - 1, d) - today) / 86400000);
+}
+
+function expiryStage(days) {
+  if (days <= 0) return 0;
+  if (days <= 1) return 1;
+  if (days <= 7) return 7;
+  if (days <= 30) return 30;
+  return null;
+}
+
+async function checkExpiriesInBackground() {
+  const cache = await caches.open(EXPIRY_CACHE);
+  const res = await cache.match(EXPIRY_URL);
+  if (!res) return;
+  const schedule = await res.json();
+  const due = [];
+  for (const item of schedule.items || []) {
+    const stage = expiryStage(expiryDaysUntil(item.due));
+    if (stage !== null && stage < item.stage) {
+      item.stage = stage;
+      due.push(item);
+    }
+  }
+  if (due.length === 0) return;
+  try {
+    await self.registration.showNotification('⏰ Documents à renouveler', {
+      body: `${due.length} document${due.length > 1 ? 's' : ''} du coffre arrive${due.length > 1 ? 'nt' : ''} à échéance. Ouvrez le coffre pour le${due.length > 1 ? 's' : ''} consulter.`,
+      tag: 'vault-expiry-summary',
+      icon: 'icon-192.png'
+    });
+  } catch (_) {
+    return;
+  }
+  await cache.put(EXPIRY_URL, new Response(JSON.stringify(schedule), { headers: { 'Content-Type': 'application/json' } }));
+}
+
+self.addEventListener('periodicsync', (e) => {
+  if (e.tag === 'vault-expiry-check') e.waitUntil(checkExpiriesInBackground());
 });
 
 // Web Share Target : les fichiers partagés depuis une autre app sont mis en attente (non chiffrés,

@@ -2054,6 +2054,19 @@ function closeEditNoteModal() {
 
 document.getElementById('btn-close-edit-note')?.addEventListener('click', closeEditNoteModal);
 
+// Fermer la fiche / modale en cliquant en dehors (sur l'arrière-plan flouté)
+[
+  { id: 'open-modal', close: closeOpenModal },
+  { id: 'view-note-modal', close: closeViewNoteModal },
+  { id: 'edit-file-modal', close: () => document.getElementById('edit-file-modal')?.classList.add('hidden') },
+  { id: 'edit-note-modal', close: closeEditNoteModal }
+].forEach(({ id, close }) => {
+  const backdrop = document.getElementById(id);
+  backdrop?.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+});
+
 // --- MENU "+ AJOUTER" HIÉRARCHIQUE (CATÉGORIES & SOUS-CATÉGORIES DASHLANE + FICHIERS) ---
 function initAddMenu() {
   const btnOpen = document.getElementById('btn-open-add-menu');

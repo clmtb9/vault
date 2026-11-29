@@ -33,6 +33,7 @@ function saveState(state) {
 }
 
 function persistItem(item) {
+  if (item.context?.silent) return;
   const state = loadState();
   state[item.fileId] = {
     fileId: item.fileId,
@@ -156,7 +157,7 @@ function renderItem(item) {
   if (item.renderedStatus !== item.status) {
     item.renderedStatus = item.status;
     actions.replaceChildren();
-    if (item.status === 'error') actions.appendChild(button('↻ Réessayer', 'Réessayer cet envoi', () => retryItem(item)));
+    if (item.status === 'error' && !item.context?.silent) actions.appendChild(button('↻ Réessayer', 'Réessayer cet envoi', () => retryItem(item)));
     if (item.status !== 'done' && item.status !== 'finalizing') {
       actions.appendChild(button('✕', 'Annuler cet envoi', () => cancelItem(item)));
     }
@@ -276,7 +277,9 @@ async function processItem(item) {
     }
     item.status = 'finalizing';
     renderItem(item);
-    await handlers.onFileDone({ file: item.file, fileId: item.fileId, chunks: item.chunked ? item.total : 0 }, item.context);
+    // Contexte « silencieux » (pièces jointes d'une fiche) : pas de création d'entrée dans le coffre
+    const onFileDone = item.context?.silent ? (item.context.onFileDone || (async () => {})) : handlers.onFileDone;
+    await onFileDone({ file: item.file, fileId: item.fileId, chunks: item.chunked ? item.total : 0 }, item.context);
 
     if (item.chunked) clearState(item.fileId);
     item.status = 'done';
@@ -290,6 +293,8 @@ async function processItem(item) {
     item.error = err.message || 'Échec';
     renderItem(item);
     finishItem(item, { ok: false, error: item.error });
+    // Un envoi de pièce jointe en échec n'est pas relançable (la fiche n'est pas enregistrée) : on retire la ligne après un délai
+    if (item.context?.silent) setTimeout(() => removeItem(item), 8000);
   }
 }
 
@@ -326,7 +331,7 @@ function finishItem(item, outcome) {
   batch.results[item.batchIndex] = { ...outcome, file: item.file, fileId: item.fileId, chunks: item.chunked ? item.total : 0 };
   if (--batch.remaining > 0) return;
   const okResults = batch.results.filter((r) => r?.ok);
-  try { if (okResults.length > 0) handlers.onBatchDone(okResults, batch.context); } catch (_) {}
+  try { if (okResults.length > 0 && !batch.context?.silent) handlers.onBatchDone(okResults, batch.context); } catch (_) {}
   batch.resolve(batch.results);
 }
 
@@ -356,7 +361,8 @@ async function cancelItem(item) {
 function createItem(file, context) {
   const chunked = file.size > CHUNK_SIZE;
   const total = chunked ? Math.ceil(file.size / CHUNK_SIZE) : 0;
-  const saved = chunked ? Object.values(loadState()).find((st) => sameFile(st, file) && st.total === total) : null;
+  const silent = Boolean(context?.silent);
+  const saved = (chunked && !silent) ? Object.values(loadState()).find((st) => sameFile(st, file) && st.total === total) : null;
   const item = {
     file,
     chunked,
@@ -373,7 +379,7 @@ function createItem(file, context) {
     controller: null,
     ui: null
   };
-  if (chunked) persistItem(item);
+  if (chunked && !silent) persistItem(item);
   return item;
 }
 

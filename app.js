@@ -10,14 +10,13 @@ import {
   bindMasterKey,
   readEncryptedJson,
   writeEncryptedJson,
-  uploadEncryptedFile,
   downloadDecryptedFile,
   deleteStoredFile,
   CHUNK_SIZE,
-  s3Delete,
   exportRawMasterKeyB64
 } from './vault-core.js';
 import { configureUploadQueue, enqueueFiles, showInterruptedUploads } from './upload-queue.js';
+import { findDatesInText, extractTemplateFields, supportsOcrFill } from './ocr-fields.js';
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/vault/sw.js').then(reg => reg.update()).catch(() => {});
@@ -655,36 +654,10 @@ async function indexMissingOcrFiles() {
 document.getElementById('btn-ocr-index')?.addEventListener('click', indexMissingOcrFiles);
 
 // --- DATES D'EXPIRATION & RAPPELS ---
-const MONTHS_FR = {
-  janv: 1, janvier: 1, févr: 2, fevr: 2, février: 2, fevrier: 2, mars: 3, avr: 4, avril: 4, mai: 5, juin: 6,
-  juil: 7, juillet: 7, août: 8, aout: 8, sept: 9, septembre: 9, oct: 10, octobre: 10, nov: 11, novembre: 11,
-  déc: 12, dec: 12, décembre: 12, decembre: 12
-};
-const DATE_RE = /\b(\d{1,2})\s?[\/.\-]\s?(\d{1,2})\s?[\/.\-]\s?(\d{4}|\d{2})\b|\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})(?:er)?\s+(janv(?:ier)?|févr(?:ier)?|fevr(?:ier)?|mars|avr(?:il)?|mai|juin|juil(?:let)?|août|aout|sept(?:embre)?|oct(?:obre)?|nov(?:embre)?|déc(?:embre)?|dec(?:embre)?)\.?\s+(\d{4})\b/gi;
 const EXPIRY_KEYWORD_RE = /date\s+d['’]?\s*expiration|expir(?:e|es|ation|y)\b|valable\s+jusqu|valide\s+jusqu|valid\s+(?:until|through)|jusqu['’]\s*au|fin\s+de\s+validit[ée]|date\s+de\s+fin|date\s+limite|[ée]ch[ée]ance/gi;
 const IDENTITY_DOC_RE = /passeport|passport|carte\s+(?:nationale\s+)?d['’]\s*identit|permis\s+de\s+conduire|titre\s+de\s+s[ée]jour|\bvisa\b/i;
 const EXPIRY_HINT_RE = /passeport|passport|identit|permis|s[ée]jour|visa|assurance|contrat|attestation|carte\s+grise|garantie|abonnement|expir|valable|valide|[ée]ch[ée]ance|validit[ée]/i;
 const EXPIRY_KEYWORD_WINDOW = 60;
-
-function toIsoDate(y, m, d) {
-  if (y < 100) y += 2000;
-  if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
-  const dt = new Date(y, m - 1, d);
-  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
-  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-}
-
-function findDatesInText(text) {
-  const found = [];
-  for (const m of text.matchAll(DATE_RE)) {
-    let iso = null;
-    if (m[1]) iso = toIsoDate(parseInt(m[3], 10), parseInt(m[2], 10), parseInt(m[1], 10));
-    else if (m[4]) iso = toIsoDate(parseInt(m[4], 10), parseInt(m[5], 10), parseInt(m[6], 10));
-    else if (m[7]) iso = toIsoDate(parseInt(m[9], 10), MONTHS_FR[m[8].toLowerCase().replace('.', '')], parseInt(m[7], 10));
-    if (iso) found.push({ index: m.index, iso });
-  }
-  return found;
-}
 
 function detectExpiryDate(text, name = '') {
   const source = String(text || '');
@@ -1919,7 +1892,7 @@ async function deleteFileProtected(fileMeta) {
     } else if (Array.isArray(fileMeta.attachments)) {
       for (const att of fileMeta.attachments) {
         if (att?.id) {
-          await s3Delete(`files/${att.id}.enc`).catch(() => {});
+          await deleteStoredFile(att.id, att).catch(() => {});
         }
       }
     }
@@ -2497,7 +2470,7 @@ function openViewNoteModal(noteItem) {
           try {
             status.textContent = `Déchiffrement de ${att.name}...`;
             showLoadingOverlay(`Déchiffrement de ${att.name}...`);
-            const decBuffer = await downloadDecryptedFile(att.id);
+            const decBuffer = await downloadDecryptedFile(att.id, att);
             const blob = new Blob([decBuffer], { type: mime });
             if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
             currentPreviewUrl = URL.createObjectURL(blob);
@@ -2530,7 +2503,7 @@ function openViewNoteModal(noteItem) {
           try {
             status.textContent = `Déchiffrement de ${att.name}...`;
             showLoadingOverlay(`Déchiffrement de ${att.name}...`);
-            const decBuffer = await downloadDecryptedFile(att.id);
+            const decBuffer = await downloadDecryptedFile(att.id, att);
             const blob = new Blob([decBuffer], { type: mime });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -2779,7 +2752,7 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
   const keptExistingAttachments = existingNote && Array.isArray(existingNote.attachments)
     ? existingNote.attachments.map(a => ({ ...a }))
     : [];
-  const removedAttachmentIds = [];
+  const removedAttachments = [];
   const pendingFilesToUpload = [];
 
   const attachmentsEditor = document.getElementById('note-attachments-editor');
@@ -2806,7 +2779,7 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
       btnRem.textContent = '✕';
       btnRem.title = 'Retirer cette pièce jointe';
       btnRem.onclick = () => {
-        if (att.id) removedAttachmentIds.push(att.id);
+        if (att.id) removedAttachments.push(att);
         keptExistingAttachments.splice(idx, 1);
         renderAttachmentsEditor();
       };
@@ -2839,24 +2812,102 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
   };
   renderAttachmentsEditor();
 
+  // Analyse OCR dès l'ajout d'un fichier : indexation pour la recherche + préremplissage des champs vides
+  // des fiches qui s'y prêtent (CNI, passeport, permis, RIB, carte bancaire, sécu, impôts)
+  const ocrStatusEl = document.getElementById('note-ocr-status');
+  const ocrTextEl = ocrStatusEl?.querySelector('.note-ocr-text');
+  const ocrBarEl = ocrStatusEl?.querySelector('.note-ocr-bar');
+  const ocrResults = new Map();
+  let analysisChain = Promise.resolve();
+  let analysisCount = 0;
+  ocrStatusEl?.classList.add('hidden');
+
+  const showOcrStatus = (text, { busy = false, kind = '' } = {}) => {
+    if (!ocrStatusEl) return;
+    ocrStatusEl.classList.remove('hidden');
+    ocrStatusEl.dataset.kind = kind;
+    if (ocrTextEl) ocrTextEl.textContent = text;
+    ocrBarEl?.classList.toggle('hidden', !busy);
+  };
+
+  const fillFieldsFromOcr = (fields) => {
+    let filled = 0;
+    secretsEditor?.querySelectorAll('.secret-edit-row').forEach((row) => {
+      const value = row.dataset.label ? fields[row.dataset.label] : null;
+      const input = row.querySelector('.secret-edit-value-input');
+      if (!value || !input || input.value.trim() !== '') return;
+      input.value = value;
+      row.classList.add('ocr-filled');
+      input.addEventListener('input', () => row.classList.remove('ocr-filled'), { once: true });
+      filled++;
+    });
+    return filled;
+  };
+
+  const analyzeAttachment = (file) => {
+    analysisCount++;
+    analysisChain = analysisChain.then(async () => {
+      let message = null;
+      try {
+        const meta = { name: file.name, type: file.type, size: file.size };
+        if (!isOcrEligible(meta)) return;
+        showOcrStatus(`Analyse de « ${file.name} »…`, { busy: true });
+        const text = await extractSearchableText(await file.arrayBuffer(), inferMimeType(meta), file.name, (msg) => {
+          showOcrStatus(msg, { busy: true });
+        });
+        ocrResults.set(file, text || '');
+        if (supportsOcrFill(currentTemplateId) && text) {
+          const filled = fillFieldsFromOcr(extractTemplateFields(currentTemplateId, text));
+          message = filled > 0
+            ? `✨ ${filled} champ${filled > 1 ? 's' : ''} rempli${filled > 1 ? 's' : ''} depuis « ${file.name} » : vérifiez-les avant d’enregistrer.`
+            : `Aucun champ reconnu dans « ${file.name} » : remplissez-les à la main.`;
+        }
+      } catch (_) {
+        // L'OCR est facultatif : on n'empêche jamais l'enregistrement de la fiche
+      } finally {
+        analysisCount--;
+        if (analysisCount === 0) {
+          if (message) showOcrStatus(message, { kind: 'done' });
+          else ocrStatusEl?.classList.add('hidden');
+        }
+      }
+    });
+  };
+
   if (btnAttachFile && attachInput) {
     btnAttachFile.onclick = () => attachInput.click();
     attachInput.onchange = (e) => {
       const selected = Array.from(e.target.files || []);
-      selected.forEach(f => pendingFilesToUpload.push(f));
+      selected.forEach((f) => {
+        pendingFilesToUpload.push(f);
+        analyzeAttachment(f);
+      });
       attachInput.value = '';
       renderAttachmentsEditor();
     };
   }
 
   const btnSave = document.getElementById('btn-save-note');
+  const SAVE_NOTE_LABEL = '🔒 Chiffrer et enregistrer';
   if (btnSave) {
+    btnSave.disabled = false;
+    btnSave.textContent = SAVE_NOTE_LABEL;
     btnSave.onclick = async () => {
       const title = titleInput?.value.trim();
       if (!title) {
         alert('Veuillez donner un nom à cet élément.');
         titleInput?.focus();
         return;
+      }
+
+      // Les champs préremplis par l'OCR doivent être pris en compte : on attend la fin de l'analyse en cours
+      if (analysisCount > 0) {
+        btnSave.disabled = true;
+        btnSave.textContent = 'Analyse du document…';
+        try { await analysisChain; } finally {
+          btnSave.disabled = false;
+          btnSave.textContent = SAVE_NOTE_LABEL;
+        }
       }
 
       const secrets = [];
@@ -2882,44 +2933,32 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
       const dateStr = new Date().toLocaleDateString('fr-FR');
 
       const status = document.getElementById('vault-status');
+      btnSave.disabled = true;
       try {
-        closeEditNoteModal();
-
-        // Supprimer sur S3 les pièces jointes retirées
-        for (const remId of removedAttachmentIds) {
-          await s3Delete(`files/${remId}.enc`).catch(() => {});
-        }
-
-        // Chiffrer et téléverser les nouvelles pièces jointes
+        // Chiffrement et envoi des nouvelles pièces jointes via la file d'attente (barre de progression, nouvelles tentatives)
         const uploadedAttachments = [];
-        for (let i = 0; i < pendingFilesToUpload.length; i++) {
-          const fileObj = pendingFilesToUpload[i];
-          status.textContent = `Chiffrement pièce jointe (${i + 1}/${pendingFilesToUpload.length}) : ${fileObj.name}...`;
-          const buf = await fileObj.arrayBuffer();
-          const attId = crypto.randomUUID();
-          await uploadEncryptedFile(attId, buf);
-
-          const attMeta = {
-            id: attId,
-            name: fileObj.name,
-            type: fileObj.type,
-            size: fileObj.size,
-            date: dateStr
-          };
-
-          if (isOcrEligible(attMeta)) {
-            const mime = inferMimeType(attMeta);
-            attMeta.ocrText = await extractSearchableText(buf, mime, fileObj.name, (msg) => {
-              status.textContent = msg;
-            });
+        if (pendingFilesToUpload.length > 0) {
+          btnSave.textContent = `Envoi des pièces jointes (${pendingFilesToUpload.length})…`;
+          const results = await enqueueFiles([...pendingFilesToUpload], { silent: true });
+          const failed = results.find((r) => !r?.ok);
+          if (failed) {
+            await Promise.all(results.filter((r) => r?.ok).map((r) => deleteStoredFile(r.fileId, { chunks: r.chunks }).catch(() => {})));
+            throw new Error(failed.cancelled ? 'Envoi annulé.' : `Échec de l’envoi d’une pièce jointe (${failed.error || 'erreur réseau'}).`);
           }
-
-          uploadedAttachments.push(attMeta);
+          results.forEach((r) => {
+            const attMeta = { id: r.fileId, name: r.file.name, type: r.file.type, size: r.file.size, date: dateStr };
+            if (r.chunks) {
+              attMeta.chunks = r.chunks;
+              attMeta.chunkSize = CHUNK_SIZE;
+            }
+            if (ocrResults.has(r.file)) attMeta.ocrText = ocrResults.get(r.file);
+            uploadedAttachments.push(attMeta);
+          });
         }
 
         const finalAttachments = [...keptExistingAttachments, ...uploadedAttachments];
 
-        status.textContent = 'Chiffrement et sauvegarde de la fiche...';
+        btnSave.textContent = 'Sauvegarde de la fiche…';
         if (existingNote) {
           existingNote.name = title;
           existingNote.templateId = currentTemplateId;
@@ -2946,11 +2985,22 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
           });
         }
         await saveVault();
+
+        // Suppression sur S3 des pièces jointes retirées, seulement une fois la fiche enregistrée
+        for (const removed of removedAttachments) {
+          await deleteStoredFile(removed.id, removed).catch(() => {});
+        }
+
+        closeEditNoteModal();
         renderTagsBar();
         renderFiles();
         status.textContent = '';
       } catch (err) {
+        showOcrStatus('Erreur : ' + err.message, { kind: 'error' });
         status.textContent = 'Erreur : ' + err.message;
+      } finally {
+        btnSave.disabled = false;
+        btnSave.textContent = SAVE_NOTE_LABEL;
       }
     };
   }

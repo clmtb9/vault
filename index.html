@@ -531,6 +531,14 @@
     .upload-note { color: var(--text-muted); min-width: 0; }
     .upload-actions { display: flex; gap: 4px; flex-shrink: 0; }
     .upload-btn { padding: 3px 8px; font-size: 12px; }
+
+    .note-ocr-status { margin-top: 8px; padding: 8px 10px; border-radius: 9px; font-size: 12px; background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-muted); }
+    .note-ocr-status[data-kind="done"] { color: var(--text); border-color: var(--accent); }
+    .note-ocr-status[data-kind="error"] { color: var(--danger); background: var(--danger-bg); border-color: transparent; }
+    .note-ocr-bar { height: 4px; margin-top: 6px; border-radius: 999px; background: var(--border); overflow: hidden; position: relative; }
+    .note-ocr-bar-fill { position: absolute; top: 0; bottom: 0; width: 35%; background: var(--accent); border-radius: 999px; animation: note-ocr-slide 1.1s ease-in-out infinite; }
+    @keyframes note-ocr-slide { 0% { left: -35%; } 100% { left: 100%; } }
+    .secret-edit-row.ocr-filled .secret-edit-value-input { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
     .template-chips {
       display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px;
     }
@@ -781,6 +789,10 @@
         </div>
         <input id="note-attachment-input" type="file" multiple class="hidden" />
         <div id="note-attachments-editor" class="secrets-list"></div>
+        <div id="note-ocr-status" class="note-ocr-status hidden" role="status" aria-live="polite">
+          <div class="note-ocr-text"></div>
+          <div class="note-ocr-bar hidden"><div class="note-ocr-bar-fill"></div></div>
+        </div>
       </div>
 
       <label style="font-size:12px; color:var(--text-muted);">Note / Informations complémentaires</label>

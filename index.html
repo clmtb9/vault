@@ -278,7 +278,23 @@
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     .secret-edit-row {
-      display: grid; grid-template-columns: 1fr 1.3fr auto auto; gap: 6px; align-items: center;
+      display: flex; flex-direction: column; gap: 4px;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 10px; padding: 9px 11px;
+    }
+    .secret-edit-label-fixed {
+      font-size: 12px; font-weight: 600; color: var(--text-muted);
+      line-height: 1.35; word-break: break-word;
+    }
+    .secret-edit-label-input {
+      font-size: 12px; font-weight: 500; padding: 6px 9px;
+      background: var(--surface);
+    }
+    .secret-edit-val-wrap {
+      display: flex; align-items: center; gap: 6px; width: 100%;
+    }
+    .secret-edit-val-wrap input {
+      flex: 1; min-width: 0; background: var(--surface);
     }
 
     /* Style Fiches Dashlane (Pièces d'identité, Moyens de paiement, Notes sécurisées) */
@@ -583,9 +599,6 @@
         <button id="btn-close-edit-note" class="icon-btn">✕</button>
       </div>
 
-      <label style="font-size:12px; color:var(--text-muted);">Type d’élément (format Dashlane)</label>
-      <div id="note-templates-bar" class="template-chips"></div>
-
       <label style="font-size:12px; color:var(--text-muted);">Couleur de la fiche</label>
       <div id="note-colors-bar" class="dl-color-dots"></div>
 
@@ -603,14 +616,16 @@
         </div>
       </div>
 
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-        <label style="font-size:12px; color:var(--text-muted);">Champs secrets / Mots de passe (masqués •••••• + copie rapide)</label>
-        <button type="button" id="btn-add-secret-row" style="padding:4px 10px; font-size:12px;">+ Champ secret</button>
+      <div id="note-secrets-section">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <label id="note-secrets-label" style="font-size:12px; color:var(--text-muted);">Champs de la fiche</label>
+          <button type="button" id="btn-add-secret-row" style="padding:4px 10px; font-size:12px;">+ Ajouter un champ</button>
+        </div>
+        <div id="note-secrets-editor" class="secrets-list"></div>
       </div>
-      <div id="note-secrets-editor" class="secrets-list"></div>
 
-      <label style="font-size:12px; color:var(--text-muted);">Note / Markdown léger (**gras**, `code`, listes...)</label>
-      <textarea id="note-content-input" rows="5" placeholder="Rédigez vos notes confidentielles, clés de récupération, instructions..." style="margin: 4px 0 16px; font-family: inherit;"></textarea>
+      <label style="font-size:12px; color:var(--text-muted);">Note / Informations complémentaires</label>
+      <textarea id="note-content-input" rows="4" placeholder="Rédigez vos notes confidentielles, clés de récupération, instructions..." style="margin: 4px 0 16px; font-family: inherit;"></textarea>
 
       <button id="btn-save-note" class="primary full-width">🔒 Chiffrer et enregistrer</button>
     </div>

@@ -1456,18 +1456,37 @@ function closeViewNoteModal() {
 
 document.getElementById('btn-close-view-note')?.addEventListener('click', closeViewNoteModal);
 
-function addSecretEditorRow(container, initial = { label: '', value: '', masked: true }) {
+function addSecretEditorRow(container, initial = { label: '', value: '', masked: true, fixed: false }) {
   const row = document.createElement('div');
   row.className = 'secret-edit-row';
+  const isFixed = Boolean(initial.fixed && initial.label);
+  row.dataset.fixed = isFixed ? 'true' : 'false';
+  if (initial.mono) row.dataset.mono = 'true';
+  if (initial.format) row.dataset.format = initial.format;
 
-  const labelInput = document.createElement('input');
-  labelInput.type = 'text';
-  labelInput.placeholder = 'Libellé (ex: Code PIN, IBAN, Mot de passe)';
-  labelInput.value = initial.label || '';
+  let labelInput = null;
+  if (isFixed) {
+    const fixedLbl = document.createElement('div');
+    fixedLbl.className = 'secret-edit-label-fixed';
+    fixedLbl.textContent = initial.label;
+    row.dataset.label = initial.label;
+    row.appendChild(fixedLbl);
+  } else {
+    labelInput = document.createElement('input');
+    labelInput.type = 'text';
+    labelInput.className = 'secret-edit-label-input';
+    labelInput.placeholder = 'Nom du champ personnalisé (ex: Code secondaire, N° série...)';
+    labelInput.value = initial.label || '';
+    row.appendChild(labelInput);
+  }
+
+  const valWrap = document.createElement('div');
+  valWrap.className = 'secret-edit-val-wrap';
 
   const valueInput = document.createElement('input');
   valueInput.type = initial.masked !== false ? 'password' : 'text';
-  valueInput.placeholder = 'Valeur...';
+  valueInput.className = 'secret-edit-value-input';
+  valueInput.placeholder = initial.label ? `Saisir ${initial.label.toLowerCase()}...` : 'Valeur...';
   valueInput.value = initial.value || '';
 
   const toggleMaskBtn = document.createElement('button');
@@ -1483,25 +1502,32 @@ function addSecretEditorRow(container, initial = { label: '', value: '', masked:
     toggleMaskBtn.textContent = isNowMasked ? '🔒' : '👁️';
   };
 
-  const removeBtn = document.createElement('button');
-  removeBtn.type = 'button';
-  removeBtn.className = 'icon-btn danger';
-  removeBtn.textContent = '✕';
-  removeBtn.title = 'Retirer ce champ';
-  removeBtn.onclick = () => row.remove();
+  valWrap.append(valueInput, toggleMaskBtn);
 
-  row.append(labelInput, valueInput, toggleMaskBtn, removeBtn);
+  if (!isFixed) {
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'icon-btn danger';
+    removeBtn.textContent = '✕';
+    removeBtn.title = 'Retirer ce champ personnalisé';
+    removeBtn.onclick = () => row.remove();
+    valWrap.appendChild(removeBtn);
+  }
+
+  row.appendChild(valWrap);
   container.appendChild(row);
 }
 
 function openEditNoteModal(existingNote = null, presetTemplateId = null) {
   const isNew = !existingNote;
-  let currentTemplateId = presetTemplateId || existingNote?.templateId || 'libre';
-  const initialTpl = NOTE_TEMPLATES.find(t => t.id === currentTemplateId) || NOTE_TEMPLATES[0];
+  const currentTemplateId = presetTemplateId || existingNote?.templateId || 'libre';
+  const initialTpl = NOTE_TEMPLATES.find(t => t.id === currentTemplateId) || NOTE_TEMPLATES.find(t => t.id === 'libre') || NOTE_TEMPLATES[0];
   let currentColor = existingNote?.color || initialTpl.color || '#0e6472';
 
   const heading = document.getElementById('edit-note-heading');
-  if (heading) heading.textContent = isNew ? `Ajouter : ${initialTpl.label}` : 'Modifier la fiche sécurisée';
+  if (heading) {
+    heading.textContent = isNew ? initialTpl.label : `Modifier : ${initialTpl.label}`;
+  }
 
   const titleInput = document.getElementById('note-title-input');
   if (titleInput) titleInput.value = existingNote ? existingNote.name : (initialTpl.title || '');
@@ -1547,67 +1573,57 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
   };
   renderColorDots();
 
+  const secretsLabel = document.getElementById('note-secrets-label');
+  if (secretsLabel) {
+    secretsLabel.textContent = (initialTpl.fields && initialTpl.fields.length > 0)
+      ? `Champs ${initialTpl.category || initialTpl.label}`
+      : 'Champs personnalisés';
+  }
+
   const secretsEditor = document.getElementById('note-secrets-editor');
   if (secretsEditor) {
     secretsEditor.innerHTML = '';
+    const tplFieldLabels = new Set((initialTpl.fields || []).map(f => (f.label || '').toLowerCase()));
     const existingSecrets = existingNote && Array.isArray(existingNote.secrets) ? existingNote.secrets : [];
+
     if (existingSecrets.length > 0) {
-      existingSecrets.forEach(s => addSecretEditorRow(secretsEditor, s));
+      // S'assurer que tous les champs figés du modèle sont présents et figés, puis ajouter les champs personnalisés éventuels
+      const existingByLabel = new Map();
+      const customSecrets = [];
+      existingSecrets.forEach((s) => {
+        const key = (s.label || '').toLowerCase();
+        if (tplFieldLabels.has(key) && !existingByLabel.has(key)) {
+          existingByLabel.set(key, s);
+        } else {
+          customSecrets.push(s);
+        }
+      });
+
+      (initialTpl.fields || []).forEach((tplField) => {
+        const saved = existingByLabel.get((tplField.label || '').toLowerCase());
+        addSecretEditorRow(secretsEditor, {
+          label: tplField.label,
+          value: saved ? saved.value : (tplField.value || ''),
+          masked: saved ? saved.masked : tplField.masked,
+          mono: tplField.mono,
+          format: tplField.format,
+          fixed: true
+        });
+      });
+
+      customSecrets.forEach((s) => {
+        addSecretEditorRow(secretsEditor, { ...s, fixed: false });
+      });
     } else if (initialTpl.fields && initialTpl.fields.length > 0) {
-      initialTpl.fields.forEach(f => addSecretEditorRow(secretsEditor, f));
-    } else if (currentTemplateId !== 'libre') {
-      addSecretEditorRow(secretsEditor, { label: '', value: '', masked: true });
+      initialTpl.fields.forEach((f) => {
+        addSecretEditorRow(secretsEditor, { ...f, fixed: true });
+      });
     }
-  }
-
-  const templatesBar = document.getElementById('note-templates-bar');
-  if (templatesBar) {
-    templatesBar.innerHTML = '';
-    NOTE_TEMPLATES.forEach((tpl) => {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'template-chip' + (currentTemplateId === tpl.id ? ' active' : '');
-      chip.textContent = tpl.label;
-      chip.onclick = () => {
-        currentTemplateId = tpl.id;
-        currentColor = tpl.color || '#0e6472';
-        renderColorDots();
-        if (heading && isNew) heading.textContent = `Ajouter : ${tpl.label}`;
-
-        templatesBar.querySelectorAll('.template-chip').forEach(c => c.classList.remove('active'));
-        chip.classList.add('active');
-
-        if (titleInput && (!titleInput.value.trim() || NOTE_TEMPLATES.some(t => t.title === titleInput.value.trim()))) {
-          titleInput.value = tpl.title;
-        }
-        if (tagsInput && (!tagsInput.value.trim() || NOTE_TEMPLATES.some(t => t.tags === tagsInput.value.trim()))) {
-          tagsInput.value = tpl.tags;
-        }
-        if (contentInput && !contentInput.value.trim() && tpl.content) {
-          contentInput.value = tpl.content;
-        }
-        if (secretsEditor) {
-          const existingValues = new Map();
-          secretsEditor.querySelectorAll('.secret-edit-row').forEach((r) => {
-            const ins = r.querySelectorAll('input');
-            const lbl = ins[0]?.value.trim();
-            const val = ins[1]?.value;
-            if (lbl && val) existingValues.set(lbl.toLowerCase(), val);
-          });
-          secretsEditor.innerHTML = '';
-          tpl.fields.forEach((f) => {
-            const preservedVal = existingValues.get((f.label || '').toLowerCase()) || f.value || '';
-            addSecretEditorRow(secretsEditor, { label: f.label, value: preservedVal, masked: f.masked });
-          });
-        }
-      };
-      templatesBar.appendChild(chip);
-    });
   }
 
   const btnAddRow = document.getElementById('btn-add-secret-row');
   if (btnAddRow && secretsEditor) {
-    btnAddRow.onclick = () => addSecretEditorRow(secretsEditor, { label: '', value: '', masked: true });
+    btnAddRow.onclick = () => addSecretEditorRow(secretsEditor, { label: '', value: '', masked: true, fixed: false });
   }
 
   const btnSave = document.getElementById('btn-save-note');
@@ -1622,13 +1638,18 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
 
       const secrets = [];
       secretsEditor?.querySelectorAll('.secret-edit-row').forEach((row) => {
-        const inputs = row.querySelectorAll('input');
-        const label = inputs[0]?.value.trim() || '';
-        const value = inputs[1]?.value || '';
+        const isFixed = row.dataset.fixed === 'true';
+        const label = isFixed
+          ? (row.dataset.label || '')
+          : (row.querySelector('.secret-edit-label-input')?.value.trim() || '');
+        const value = row.querySelector('.secret-edit-value-input')?.value || '';
         const maskBtn = row.querySelector('button[data-masked]');
         const masked = maskBtn ? maskBtn.dataset.masked === 'true' : true;
-        if (label || value) {
-          secrets.push({ label: label || 'Champ', value, masked });
+        const mono = row.dataset.mono === 'true';
+        const format = row.dataset.format || undefined;
+
+        if (isFixed || label || value) {
+          secrets.push({ label: label || 'Champ', value, masked, mono, format, fixed: isFixed });
         }
       });
 

@@ -768,6 +768,7 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
     status.textContent = '';
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
+    importPendingSharedFiles();
     maybePromptNotificationPermissionOnFirstLaunch();
   } catch (err) {
     status.textContent = 'Erreur : ' + err.message;
@@ -795,6 +796,7 @@ async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
     status.textContent = '';
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
+    importPendingSharedFiles();
     maybePromptNotificationPermissionOnFirstLaunch();
   } catch (e) {
     if (silentOnFail) {
@@ -2544,60 +2546,101 @@ function initAddMenu() {
 initAddMenu();
 
 // --- AJOUT DE FICHIER(S) ---
+async function addFilesToVault(files) {
+  const status = document.getElementById('vault-status');
+  await loadVault();
+  const targetFolderId = (activeFolderId !== 'all' && activeFolderId !== 'unclassified') ? activeFolderId : null;
+  const dateStr = new Date().toLocaleDateString('fr-FR');
+  const addedEntries = [];
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const prefix = files.length > 1 ? `(${i + 1}/${files.length}) ` : '';
+    status.textContent = `${prefix}Chiffrement de ${file.name}...`;
+
+    const buffer = await file.arrayBuffer();
+    const fileId = crypto.randomUUID();
+    await uploadEncryptedFile(fileId, buffer);
+
+    const newEntry = {
+      id: fileId,
+      name: file.name,
+      type: file.type,
+      size: file.size,
+      folderId: targetFolderId,
+      tags: [],
+      date: dateStr
+    };
+
+    if (isOcrEligible(newEntry)) {
+      status.textContent = `${prefix}Extraction texte / OCR de ${file.name}...`;
+      const mime = inferMimeType(newEntry);
+      newEntry.ocrText = await extractSearchableText(buffer, mime, file.name, (msg) => {
+        status.textContent = `${prefix}${msg}`;
+      });
+    }
+
+    vaultData.files.unshift(newEntry);
+    addedEntries.push(newEntry);
+  }
+
+  status.textContent = 'Mise à jour de l\'index chiffré...';
+  await saveVault();
+  renderTagsBar();
+  renderFiles();
+  updateOcrIndexButton();
+  status.textContent = '';
+
+  openEditFileModal(addedEntries, true);
+}
+
 document.getElementById('file-input').onchange = async (e) => {
   const files = Array.from(e.target.files || []);
   if (files.length === 0) return;
-  const status = document.getElementById('vault-status');
   try {
-    await loadVault();
-    const targetFolderId = (activeFolderId !== 'all' && activeFolderId !== 'unclassified') ? activeFolderId : null;
-    const dateStr = new Date().toLocaleDateString('fr-FR');
-    const addedEntries = [];
-
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const prefix = files.length > 1 ? `(${i + 1}/${files.length}) ` : '';
-      status.textContent = `${prefix}Chiffrement de ${file.name}...`;
-
-      const buffer = await file.arrayBuffer();
-      const fileId = crypto.randomUUID();
-      await uploadEncryptedFile(fileId, buffer);
-
-      const newEntry = {
-        id: fileId,
-        name: file.name,
-        type: file.type,
-        size: file.size,
-        folderId: targetFolderId,
-        tags: [],
-        date: dateStr
-      };
-
-      if (isOcrEligible(newEntry)) {
-        status.textContent = `${prefix}Extraction texte / OCR de ${file.name}...`;
-        const mime = inferMimeType(newEntry);
-        newEntry.ocrText = await extractSearchableText(buffer, mime, file.name, (msg) => {
-          status.textContent = `${prefix}${msg}`;
-        });
-      }
-
-      vaultData.files.unshift(newEntry);
-      addedEntries.push(newEntry);
-    }
-
-    status.textContent = 'Mise à jour de l\'index chiffré...';
-    await saveVault();
-    renderTagsBar();
-    renderFiles();
-    updateOcrIndexButton();
-    status.textContent = '';
+    await addFilesToVault(files);
     e.target.value = '';
-
-    openEditFileModal(addedEntries, true);
   } catch (err) {
-    status.textContent = 'Erreur : ' + err.message;
+    document.getElementById('vault-status').textContent = 'Erreur : ' + err.message;
   }
 };
+
+// --- IMPORT DES FICHIERS REÇUS VIA LE PARTAGE ANDROID (Web Share Target) ---
+const SHARE_INBOX_CACHE = 'vault-share-inbox';
+let isShareImportRunning = false;
+
+if (new URLSearchParams(location.search).has('share')) {
+  history.replaceState(null, '', location.pathname);
+}
+
+async function importPendingSharedFiles() {
+  if (isShareImportRunning || !('caches' in window)) return;
+  const status = document.getElementById('vault-status');
+  isShareImportRunning = true;
+  try {
+    const cache = await caches.open(SHARE_INBOX_CACHE);
+    const requests = await cache.keys();
+    if (requests.length === 0) return;
+
+    const files = [];
+    for (const req of requests) {
+      const res = await cache.match(req);
+      if (!res) continue;
+      const blob = await res.blob();
+      const name = decodeURIComponent(res.headers.get('X-Vault-Name') || 'partage');
+      files.push(new File([blob], name, { type: res.headers.get('Content-Type') || blob.type }));
+    }
+    if (files.length === 0) return;
+
+    await addFilesToVault(files);
+    // Suppression des copies en clair uniquement une fois les fichiers chiffrés et indexés
+    await Promise.all(requests.map((req) => cache.delete(req)));
+  } catch (err) {
+    if (status) status.textContent = 'Erreur import du partage : ' + err.message;
+  } finally {
+    isShareImportRunning = false;
+  }
+}
 
 // --- NAVIGATION CONFIGURATION & ONGLETS PC / MOBILE ---
 document.getElementById('btn-show-setup').onclick = () => {

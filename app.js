@@ -230,6 +230,9 @@ if ('serviceWorker' in navigator) {
     displayedOtpId = id;
     displayedOtpCode = otp.code;
     document.getElementById('otp-institution').textContent = otp.institution;
+    const sender = document.getElementById('otp-sender');
+    sender.textContent = typeof otp.senderEmail === 'string' ? otp.senderEmail : '';
+    sender.classList.toggle('hidden', !sender.textContent);
     document.getElementById('otp-account').textContent = `📬 ${otp.recipientAccount}`;
     document.getElementById('otp-time').textContent = new Date(otp.timestamp).toLocaleString('fr-FR');
     document.getElementById('otp-code').textContent = otp.code.replace(/(\d{3})(?=\d)/g, '$1 ');

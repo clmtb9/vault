@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vault-clmtb9-v53';
+const CACHE_NAME = 'vault-clmtb9-v54';
 const SHARE_INBOX = 'vault-share-inbox';
 const EXPIRY_CACHE = 'vault-expiry-meta';
 const EXPIRY_URL = '/vault/expiry-schedule.json';

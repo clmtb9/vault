@@ -147,7 +147,7 @@
     .pill.active {
       background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 500;
     }
-    .pill-edit { opacity: 0.7; font-size: 11px; padding: 2px 4px; }
+    .pill-edit { opacity: 0.7; font-size: 11px; padding: 6px 6px; margin: -6px -6px -6px -2px; }
     .pill-edit:hover { opacity: 1; }
 
     .file-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
@@ -771,6 +771,23 @@
       </div>
       <div id="file-viewer-toolbar" class="file-viewer-toolbar"></div>
       <div id="file-viewer-content" class="file-viewer-content"></div>
+    </div>
+  </div>
+
+  <!-- MODALE : GÉRER UNE PERSONNE OU UN DOSSIER (renommer / supprimer) -->
+  <div id="manage-entity-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 400px;">
+      <div class="modal-header">
+        <h2 id="manage-entity-title" style="margin:0; font-size:17px;">Modifier</h2>
+        <button id="btn-close-manage-entity" class="icon-btn" aria-label="Fermer">✕</button>
+      </div>
+      <label id="manage-entity-label" style="font-size:12px; color:var(--text-muted);">Nom</label>
+      <input id="manage-entity-name" type="text" maxlength="60" autocomplete="off" style="margin: 4px 0 10px;" />
+      <p id="manage-entity-info" class="status-text" style="margin: 0 0 12px; text-align:left;"></p>
+      <div class="modal-actions" style="margin-top: 4px;">
+        <button id="btn-manage-entity-save" class="primary">Enregistrer</button>
+        <button id="btn-manage-entity-delete" class="danger">🗑️ Supprimer</button>
+      </div>
     </div>
   </div>
 

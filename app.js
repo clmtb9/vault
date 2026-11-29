@@ -75,6 +75,14 @@ function initBackNavigationGuard() {
     }
 
     // 3. Modale d'édition de note ouverte -> fermer la modale d'édition
+    const manageModal = document.getElementById('manage-entity-modal');
+    if (manageModal && !manageModal.classList.contains('hidden')) {
+      closeManageEntityModal();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+
+    // 3. Modale d'édition de note ouverte -> fermer la modale d'édition
     const editNoteModal = document.getElementById('edit-note-modal');
     if (editNoteModal && !editNoteModal.classList.contains('hidden')) {
       closeEditNoteModal();
@@ -1439,26 +1447,7 @@ async function createPerson() {
 }
 
 async function editOrDeletePerson(personId) {
-  const person = getPerson(personId);
-  if (!person) return;
-  const newName = prompt('Nouveau nom (laissez vide pour supprimer cette personne) :', person.name);
-  if (newName === null) return;
-  const status = document.getElementById('vault-status');
-  try {
-    if (newName.trim() === '') {
-      if (!confirm(`Supprimer « ${person.name} » ? Ses documents deviendront « À attribuer ».`)) return;
-      vaultData.people = vaultData.people.filter((p) => p.id !== personId);
-      vaultData.files.forEach((f) => { if (f.personId === personId) delete f.personId; });
-      if (activePersonId === personId) activePersonId = 'all';
-    } else {
-      person.name = newName.trim();
-    }
-    await saveVault();
-    renderPeopleBar();
-    renderFiles();
-  } catch (e) {
-    status.textContent = 'Erreur : ' + e.message;
-  }
+  openManageEntityModal('person', personId);
 }
 
 async function createSuggestedFolders() {
@@ -1521,33 +1510,104 @@ async function createFolder() {
 }
 
 async function editOrDeleteFolder(folderId) {
-  const folder = vaultData.folders.find(f => f.id === folderId);
-  if (!folder) return;
+  openManageEntityModal('folder', folderId);
+}
 
-  const newName = prompt('Nouveau nom du dossier (laissez vide pour supprimer) :', folder.name);
-  if (newName === null) return;
+// --- GÉRER UNE PERSONNE / UN DOSSIER : renommer ou supprimer (les documents ne sont jamais supprimés) ---
+let manageEntity = null;
 
+function closeManageEntityModal() {
+  document.getElementById('manage-entity-modal')?.classList.add('hidden');
+  manageEntity = null;
+}
+
+function openManageEntityModal(kind, id) {
+  const isPerson = kind === 'person';
+  const entity = isPerson ? getPerson(id) : vaultData.folders.find((f) => f.id === id);
+  if (!entity) return;
+  manageEntity = { kind, id };
+
+  const count = vaultData.files.filter((f) => (isPerson ? f.personId : f.folderId) === id).length;
+  const noun = isPerson ? 'cette personne' : 'ce dossier';
+  document.getElementById('manage-entity-title').textContent = isPerson ? '👤 Gérer la personne' : '📁 Gérer le dossier';
+  document.getElementById('manage-entity-label').textContent = `Nom ${isPerson ? 'de la personne' : 'du dossier'}`;
+  document.getElementById('manage-entity-name').value = entity.name;
+  document.getElementById('manage-entity-info').textContent = count === 0
+    ? `Aucun document n’est rattaché à ${noun}.`
+    : `${count} document${count > 1 ? 's' : ''} rattaché${count > 1 ? 's' : ''} : ${count > 1 ? 'ils ne seront' : 'il ne sera'} pas supprimé${count > 1 ? 's' : ''} si vous supprimez ${noun} (${isPerson ? 'ils passeront en « À attribuer »' : 'ils redeviendront « Non classé »'}).`;
+  document.getElementById('manage-entity-modal')?.classList.remove('hidden');
+  document.getElementById('manage-entity-name')?.focus();
+}
+
+async function saveManagedEntityName() {
+  if (!manageEntity) return;
+  const { kind, id } = manageEntity;
+  const name = document.getElementById('manage-entity-name').value.trim();
+  if (!name) { document.getElementById('manage-entity-name').focus(); return; }
+  const entity = kind === 'person' ? getPerson(id) : vaultData.folders.find((f) => f.id === id);
+  if (!entity) return;
   const status = document.getElementById('vault-status');
   try {
-    if (newName.trim() === '') {
-      if (!confirm(`Supprimer le dossier "${folder.name}" ?`)) return;
-      status.textContent = 'Confirmation requise pour supprimer le dossier...';
-      await verifySensitiveAction();
-      vaultData.folders = vaultData.folders.filter(f => f.id !== folderId);
-      vaultData.files.forEach(f => { if (f.folderId === folderId) f.folderId = null; });
-      if (activeFolderId === folderId) activeFolderId = 'all';
-    } else {
-      folder.name = newName.trim();
-    }
-    status.textContent = 'Enregistrement...';
+    entity.name = name;
+    closeManageEntityModal();
     await saveVault();
-    renderFolders();
+    if (kind === 'person') renderPeopleBar(); else renderFolders();
     renderFiles();
-    status.textContent = '';
   } catch (e) {
     status.textContent = 'Erreur : ' + e.message;
   }
 }
+
+async function deleteManagedEntity() {
+  if (!manageEntity) return;
+  const { kind, id } = manageEntity;
+  const isPerson = kind === 'person';
+  const entity = isPerson ? getPerson(id) : vaultData.folders.find((f) => f.id === id);
+  if (!entity) return;
+  const count = vaultData.files.filter((f) => (isPerson ? f.personId : f.folderId) === id).length;
+  const consequence = count === 0
+    ? ''
+    : `\n\n${count} document${count > 1 ? 's' : ''} ${count > 1 ? 'seront conservés' : 'sera conservé'} (${isPerson ? 'à attribuer' : 'non classé'}).`;
+  if (!confirm(`Supprimer ${isPerson ? 'la personne' : 'le dossier'} « ${entity.name} » ?${consequence}`)) return;
+
+  const status = document.getElementById('vault-status');
+  try {
+    if (!isPerson) {
+      status.textContent = 'Confirmation requise pour supprimer le dossier...';
+      await verifySensitiveAction();
+    }
+    closeManageEntityModal();
+    if (isPerson) {
+      vaultData.people = vaultData.people.filter((p) => p.id !== id);
+      vaultData.files.forEach((f) => { if (f.personId === id) delete f.personId; });
+      if (activePersonId === id) activePersonId = 'all';
+      vaultData.views.forEach((v) => { if (v.person === id) v.person = 'all'; });
+    } else {
+      vaultData.folders = vaultData.folders.filter((f) => f.id !== id);
+      vaultData.files.forEach((f) => { if (f.folderId === id) f.folderId = null; });
+      if (activeFolderId === id) activeFolderId = 'all';
+      vaultData.views.forEach((v) => { if (v.folderId === id) v.folderId = 'all'; });
+    }
+    status.textContent = 'Enregistrement...';
+    await saveVault();
+    renderPeopleBar();
+    renderFolders();
+    renderFiles();
+    status.textContent = `${isPerson ? 'Personne' : 'Dossier'} supprimé${isPerson ? 'e' : ''}.`;
+  } catch (e) {
+    status.textContent = 'Erreur : ' + e.message;
+  }
+}
+
+document.getElementById('btn-close-manage-entity')?.addEventListener('click', closeManageEntityModal);
+document.getElementById('btn-manage-entity-save')?.addEventListener('click', saveManagedEntityName);
+document.getElementById('btn-manage-entity-delete')?.addEventListener('click', deleteManagedEntity);
+document.getElementById('manage-entity-name')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); saveManagedEntityName(); }
+});
+document.getElementById('manage-entity-modal')?.addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeManageEntityModal();
+});
 
 // --- FICHIERS & NOTES CHIFFRÉES ---
 function getFileIcon(mime, item) {

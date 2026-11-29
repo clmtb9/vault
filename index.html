@@ -531,6 +531,21 @@
     .upload-note { color: var(--text-muted); min-width: 0; }
     .upload-actions { display: flex; gap: 4px; flex-shrink: 0; }
     .upload-btn { padding: 3px 8px; font-size: 12px; }
+    .folder-select-row { display: flex; gap: 8px; align-items: center; margin: 4px 0 12px; }
+    .folder-select-row select { flex: 1; margin: 0; min-width: 0; }
+    .folder-select-row button { white-space: nowrap; }
+    .new-folder-row { display: flex; gap: 8px; align-items: center; margin: -4px 0 12px; }
+    .new-folder-row input { flex: 1; margin: 0; min-width: 0; }
+    .upload-overlay { z-index: 340; }
+    .upload-panel.behind-overlay { display: none; }
+    .upload-overlay-progress { width: min(320px, 80vw); }
+    .upload-overlay-bar { height: 8px; border-radius: 999px; background: rgba(255,255,255,0.25); overflow: hidden; }
+    .upload-overlay-fill { height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width 0.2s linear; }
+    .upload-overlay-pct { margin-top: 8px; font-size: 12.5px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.5); }
+    .upload-overlay-hide {
+      margin-top: 4px; padding: 7px 14px; font-size: 12.5px; border-radius: 999px;
+      background: rgba(20,20,20,0.75); color: #fff; border: 1px solid rgba(255,255,255,0.25);
+    }
 
     .note-ocr-status { margin-top: 8px; padding: 8px 10px; border-radius: 9px; font-size: 12px; background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-muted); }
     .note-ocr-status[data-kind="done"] { color: var(--text); border-color: var(--accent); }
@@ -709,7 +724,14 @@
         <input id="edit-file-name" type="text" style="margin: 4px 0 12px;" />
       </div>
       <label style="font-size:12px; color:var(--text-muted);">Dossier</label>
-      <select id="edit-file-folder" style="margin: 4px 0 12px;"></select>
+      <div class="folder-select-row">
+        <select id="edit-file-folder"></select>
+        <button type="button" id="btn-edit-file-new-folder" class="icon-btn" title="Créer un nouveau dossier">＋ Nouveau</button>
+      </div>
+      <div id="edit-file-new-folder-row" class="new-folder-row hidden">
+        <input id="edit-file-new-folder-name" type="text" placeholder="Nom du nouveau dossier" maxlength="60" autocomplete="off" />
+        <button type="button" id="btn-edit-file-create-folder" class="primary">Créer</button>
+      </div>
       <label style="font-size:12px; color:var(--text-muted);">Tags (séparés par des virgules)</label>
       <input id="edit-file-tags" type="text" placeholder="ex: impots, 2026, urgent" style="margin: 4px 0 16px;" />
       <div id="edit-file-expiry-wrap" class="hidden">
@@ -830,6 +852,16 @@
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
     <div class="loading-spinner"></div>
     <div id="loading-overlay-text" class="loading-label">Chargement...</div>
+  </div>
+
+  <div id="upload-overlay" class="loading-overlay upload-overlay hidden" role="status" aria-live="polite">
+    <div class="loading-spinner"></div>
+    <div id="upload-overlay-text" class="loading-label">Envoi…</div>
+    <div class="upload-overlay-progress">
+      <div class="upload-overlay-bar"><div id="upload-overlay-fill" class="upload-overlay-fill"></div></div>
+      <div id="upload-overlay-pct" class="upload-overlay-pct"></div>
+    </div>
+    <button type="button" id="btn-upload-overlay-hide" class="upload-overlay-hide">Continuer en arrière-plan</button>
   </div>
 
   <div id="upload-queue-panel" class="upload-panel hidden" role="region" aria-label="Envois en cours">

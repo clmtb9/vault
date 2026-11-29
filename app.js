@@ -1823,16 +1823,59 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
   };
 
   const select = document.getElementById('edit-file-folder');
-  if (select) {
+  const populateFolderOptions = (selectedId) => {
+    if (!select) return;
     select.innerHTML = '<option value="">Non classé</option>';
     vaultData.folders.forEach((fld) => {
       const opt = document.createElement('option');
       opt.value = fld.id;
       opt.textContent = fld.name;
-      if (firstMeta.folderId === fld.id) opt.selected = true;
+      if (selectedId === fld.id) opt.selected = true;
       select.appendChild(opt);
     });
-  }
+  };
+  populateFolderOptions(firstMeta.folderId);
+
+  // Création rapide d'un dossier sans quitter la fenêtre de classement
+  const newFolderRow = document.getElementById('edit-file-new-folder-row');
+  const newFolderInput = document.getElementById('edit-file-new-folder-name');
+  const newFolderToggle = document.getElementById('btn-edit-file-new-folder');
+  const newFolderCreate = document.getElementById('btn-edit-file-create-folder');
+  newFolderRow?.classList.add('hidden');
+  if (newFolderInput) newFolderInput.value = '';
+
+  const createFolderInline = async () => {
+    const name = (newFolderInput?.value || '').trim();
+    if (!name) { newFolderInput?.focus(); return; }
+    let folder = vaultData.folders.find((f) => normalizeStr(f.name) === normalizeStr(name));
+    if (!folder) {
+      folder = { id: crypto.randomUUID(), name };
+      vaultData.folders.push(folder);
+      if (newFolderCreate) newFolderCreate.disabled = true;
+      try {
+        await saveVault();
+        renderFolders();
+      } catch (err) {
+        vaultData.folders = vaultData.folders.filter((f) => f !== folder);
+        alert('Impossible de créer le dossier : ' + err.message);
+        return;
+      } finally {
+        if (newFolderCreate) newFolderCreate.disabled = false;
+      }
+    }
+    populateFolderOptions(folder.id);
+    newFolderRow?.classList.add('hidden');
+    if (newFolderInput) newFolderInput.value = '';
+  };
+
+  if (newFolderToggle) newFolderToggle.onclick = () => {
+    newFolderRow?.classList.toggle('hidden');
+    if (!newFolderRow?.classList.contains('hidden')) newFolderInput?.focus();
+  };
+  if (newFolderCreate) newFolderCreate.onclick = createFolderInline;
+  if (newFolderInput) newFolderInput.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); createFolderInline(); }
+  };
 
   const saveBtn = document.getElementById('btn-save-file-meta');
   if (saveBtn) {

@@ -281,9 +281,14 @@
       display: grid; grid-template-columns: 1fr 1.3fr auto auto; gap: 6px; align-items: center;
     }
     .markdown-body {
+      position: relative;
       font-size: 14px; line-height: 1.6; color: var(--text);
       background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
-      padding: 12px 14px; margin-bottom: 12px; word-break: break-word;
+      padding: 12px 38px 12px 14px; margin-bottom: 12px; word-break: break-word;
+    }
+    .markdown-copy-btn {
+      position: absolute; top: 8px; right: 8px;
+      padding: 5px 8px; font-size: 13px; border-radius: 7px;
     }
     .markdown-body h1, .markdown-body h2, .markdown-body h3 { margin: 8px 0 4px; font-size: 15px; }
     .markdown-body p { margin: 0 0 8px; }
@@ -436,9 +441,9 @@
       </div>
       <div id="preview-container" class="preview-box" role="button" tabindex="0" aria-label="Ouvrir l’aperçu complet"></div>
       <div id="file-details-grid" class="details-grid"></div>
-      <div class="modal-actions">
-        <button id="btn-action-open-app" class="primary full-width">📲 Ouvrir avec (Drive PDF, lecteur...)</button>
-        <button id="btn-action-download" class="full-width">⬇️ Télécharger sur l'appareil</button>
+      <div class="modal-actions" style="flex-direction: row;">
+        <button id="btn-action-open-app" class="primary full-width">Ouvrir</button>
+        <button id="btn-action-download" class="icon-btn" title="Télécharger" aria-label="Télécharger">⬇️</button>
       </div>
     </div>
   </div>
@@ -486,10 +491,7 @@
       <div id="view-note-details" class="details-grid"></div>
 
       <div class="modal-actions">
-        <div style="display:flex; gap:8px;">
-          <button id="btn-copy-all-note" class="full-width">📋 Copier la note</button>
-          <button id="btn-edit-from-view-note" class="primary full-width">✎ Modifier</button>
-        </div>
+        <button id="btn-edit-from-view-note" class="primary full-width">✎ Modifier</button>
       </div>
     </div>
   </div>

@@ -866,23 +866,21 @@ async function openDocumentModal(fileMeta) {
     }
 
     const folderName = vaultData.folders.find(fld => fld.id === fileMeta.folderId)?.name || 'Non classé';
-    const tagsDisplay = (fileMeta.tags && fileMeta.tags.length > 0)
-      ? fileMeta.tags.map(t => '#' + t).join(', ')
-      : 'Aucun tag';
+    const hasTags = Array.isArray(fileMeta.tags) && fileMeta.tags.length > 0;
+    const tagsRowHtml = hasTags
+      ? `<div class="details-label">Tags</div><div class="details-value">${fileMeta.tags.map(t => '#' + escapeHtml(t)).join(', ')}</div>`
+      : '';
 
     const detailsGrid = document.getElementById('file-details-grid');
     if (detailsGrid) {
       detailsGrid.innerHTML = `
         <div class="details-label">Dossier</div>
-        <div class="details-value">📁 ${folderName}</div>
-        <div class="details-label">Tags</div>
-        <div class="details-value">${tagsDisplay}</div>
+        <div class="details-value">📁 ${escapeHtml(folderName)}</div>
+        ${tagsRowHtml}
         <div class="details-label">Taille</div>
         <div class="details-value">${formatFileSize(fileMeta.size)}</div>
-        <div class="details-label">Type</div>
-        <div class="details-value">${mime}</div>
         <div class="details-label">Ajouté le</div>
-        <div class="details-value">${fileMeta.date}</div>
+        <div class="details-value">${escapeHtml(fileMeta.date)}</div>
       `;
     }
 
@@ -1136,9 +1134,9 @@ function openViewNoteModal(noteItem) {
 
       const btnCopy = document.createElement('button');
       btnCopy.className = 'icon-btn';
-      btnCopy.textContent = '📋 Copier';
-      btnCopy.style.fontSize = '12px';
-      btnCopy.onclick = () => copyToClipboard(sec.value, btnCopy, '✅ Copié');
+      btnCopy.textContent = '📋';
+      btnCopy.title = `Copier ${sec.label || 'le champ'}`;
+      btnCopy.onclick = () => copyToClipboard(sec.value, btnCopy, '✅');
       row.appendChild(btnCopy);
 
       secretsContainer.appendChild(row);
@@ -1149,6 +1147,12 @@ function openViewNoteModal(noteItem) {
   if (bodyEl) {
     if (noteItem.content && noteItem.content.trim()) {
       bodyEl.innerHTML = renderLightMarkdown(noteItem.content);
+      const copyBodyBtn = document.createElement('button');
+      copyBodyBtn.className = 'icon-btn markdown-copy-btn';
+      copyBodyBtn.textContent = '📋';
+      copyBodyBtn.title = 'Copier le texte de la note';
+      copyBodyBtn.onclick = () => copyToClipboard(noteItem.content, copyBodyBtn, '✅');
+      bodyEl.appendChild(copyBodyBtn);
       bodyEl.classList.remove('hidden');
     } else {
       bodyEl.innerHTML = '';
@@ -1157,30 +1161,20 @@ function openViewNoteModal(noteItem) {
   }
 
   const folderName = vaultData.folders.find(fld => fld.id === noteItem.folderId)?.name || 'Non classé';
-  const tagsDisplay = (noteItem.tags && noteItem.tags.length > 0)
-    ? noteItem.tags.map(t => '#' + t).join(', ')
-    : 'Aucun tag';
+  const hasNoteTags = Array.isArray(noteItem.tags) && noteItem.tags.length > 0;
+  const noteTagsRowHtml = hasNoteTags
+    ? `<div class="details-label">Tags</div><div class="details-value">${noteItem.tags.map(t => '#' + escapeHtml(t)).join(', ')}</div>`
+    : '';
 
   const detailsEl = document.getElementById('view-note-details');
   if (detailsEl) {
     detailsEl.innerHTML = `
       <div class="details-label">Dossier</div>
       <div class="details-value">📁 ${escapeHtml(folderName)}</div>
-      <div class="details-label">Tags</div>
-      <div class="details-value">${escapeHtml(tagsDisplay)}</div>
+      ${noteTagsRowHtml}
       <div class="details-label">Modifié le</div>
       <div class="details-value">${escapeHtml(noteItem.date)}</div>
     `;
-  }
-
-  const btnCopyAll = document.getElementById('btn-copy-all-note');
-  if (btnCopyAll) {
-    btnCopyAll.onclick = () => {
-      const parts = [];
-      (noteItem.secrets || []).forEach(s => parts.push(`${s.label || 'Secret'}: ${s.value}`));
-      if (noteItem.content) parts.push(noteItem.content);
-      copyToClipboard(parts.join('\n'), btnCopyAll, '✅ Note copiée');
-    };
   }
 
   const btnEdit = document.getElementById('btn-edit-from-view-note');

@@ -18,7 +18,8 @@ import {
   CHUNK_SIZE,
   exportRawMasterKeyB64
 } from './vault-core.js';
-import { configureUploadQueue, enqueueFiles, showInterruptedUploads } from './upload-queue.js';
+import { configureUploadQueue, enqueueFiles, showInterruptedUploads, hasActiveUploads, onUploadsIdle, purgeUploadUi } from './upload-queue.js';
+import { createAutoLock, AUTO_LOCK_CHOICES, loadLockSettings, saveLockSettings } from './auto-lock.js';
 import { findDatesInText, extractTemplateFields, supportsOcrFill } from './ocr-fields.js';
 import {
   DEFAULT_PEOPLE, HOUSEHOLD_ID, DOC_TYPES, TYPE_BY_ID, DEFAULT_FOLDER_NAMES,
@@ -39,6 +40,21 @@ let pdfJsLib = null;
 let tesseractLib = null;
 let tesseractWorkerPromise = null;
 let isOcrIndexing = false;
+// Blobs en clair : tous les URL créés sont suivis pour être révoqués au verrouillage
+const blobUrls = new Set();
+let uiLocked = true;
+let sensitiveClipboard = false;
+function createBlobUrl(blob) {
+  const url = URL.createObjectURL(blob);
+  blobUrls.add(url);
+  return url;
+}
+
+function revokeBlobUrl(url) {
+  if (!url) return;
+  blobUrls.delete(url);
+  URL.revokeObjectURL(url);
+}
 
 function showLoadingOverlay(message = 'Chargement...') {
   const overlay = document.getElementById('loading-overlay');
@@ -230,6 +246,7 @@ async function copyOtp() {
   try {
     if (!displayedOtpCode || !navigator.clipboard) throw new Error('Presse-papiers indisponible');
     await navigator.clipboard.writeText(displayedOtpCode);
+    sensitiveClipboard = true;
     status.textContent = 'Copié !';
   } catch (err) {
     status.textContent = `Copie impossible : ${err.message}`;
@@ -765,6 +782,7 @@ async function indexMissingOcrFiles() {
 
   try {
     for (let i = 0; i < unindexed.length; i++) {
+      if (uiLocked) break;
       const f = unindexed[i];
       const mime = inferMimeType(f);
       status.textContent = `Indexation OCR (${i + 1}/${unindexed.length}) : déchiffrement de ${f.name}...`;
@@ -777,9 +795,9 @@ async function indexMissingOcrFiles() {
       await saveVault();
       renderFiles();
     }
-    status.textContent = '✅ Indexation OCR terminée. Vous pouvez rechercher dans le texte de tous vos fichiers.';
+    if (!uiLocked) status.textContent = '✅ Indexation OCR terminée. Vous pouvez rechercher dans le texte de tous vos fichiers.';
   } catch (err) {
-    status.textContent = 'Erreur OCR : ' + err.message;
+    if (!uiLocked) status.textContent = 'Erreur OCR : ' + err.message;
   } finally {
     isOcrIndexing = false;
     updateOcrIndexButton();
@@ -1454,6 +1472,8 @@ async function loadVault() {
 }
 
 async function saveVault() {
+  // Évite d'écraser l'index chiffré avec des données vidées par un verrouillage concurrent
+  if (!isUnlocked()) throw new Error('Coffre verrouillé');
   await writeEncryptedJson('index.json.enc', vaultData);
   try { await syncExpirySchedule(); } catch (_) {}
 }
@@ -1471,6 +1491,7 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
     });
     status.textContent = 'Chargement du coffre...';
     showLoadingOverlay('Déchiffrement du coffre...');
+    onVaultUnlocked();
     await loadVault();
     pinInput.value = '';
     status.textContent = '';
@@ -1478,6 +1499,7 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
     document.getElementById('vault-view')?.classList.remove('hidden');
     runAfterUnlockTasks();
   } catch (err) {
+    if (isUnlocked()) lockNow('error', { broadcast: false });
     status.textContent = 'Erreur : ' + err.message;
   } finally {
     hideLoadingOverlay();
@@ -1499,12 +1521,14 @@ async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
     });
     status.textContent = 'Chargement du coffre...';
     showLoadingOverlay('Déchiffrement du coffre...');
+    onVaultUnlocked();
     await loadVault();
     status.textContent = '';
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
     runAfterUnlockTasks();
   } catch (e) {
+    if (isUnlocked()) lockNow('error', { broadcast: false });
     if (silentOnFail) {
       status.textContent = '';
     } else {
@@ -1526,30 +1550,216 @@ if (isMobileDevice && !hasLocalPinAccount()) {
   });
 }
 
-function lockNow() {
-  lockVaultMemory();
-  otpPushConfig = null;
+// --- VERROUILLAGE (manuel, automatique, autres onglets) ---
+const LOCK_MESSAGES = {
+  manual: 'Coffre verrouillé.',
+  idle: 'Coffre verrouillé après inactivité.',
+  background: 'Coffre verrouillé à la mise en arrière-plan.',
+  clock: 'Coffre verrouillé : l’horloge de l’appareil a changé.',
+  'other-tab': 'Coffre verrouillé depuis un autre onglet.',
+  error: 'Coffre verrouillé.'
+};
+const SYSTEM_PROMPT_GRACE_MS = 120000;
+const tabId = crypto.randomUUID?.() || String(Math.random());
+const lockChannel = 'BroadcastChannel' in window ? new BroadcastChannel('vault-lock') : null;
+const lockSettings = loadLockSettings(localStorage);
+let pendingKeyPurge = false;
+
+function isMediaPlaying() {
+  return [...document.querySelectorAll('video, audio')].some((m) => !m.paused && !m.ended);
+}
+
+function isLockExempt() {
+  const otpModal = document.getElementById('otp-modal');
+  return isMediaPlaying() || Boolean(otpModal && !otpModal.classList.contains('hidden'));
+}
+
+function suspendAutoLock(ms = SYSTEM_PROMPT_GRACE_MS) {
+  autoLock.suspend(ms);
+}
+
+function setPrivacyCover(on) {
+  document.getElementById('privacy-cover')?.classList.toggle('hidden', !on);
+}
+
+function showLockWarning(secondsLeft, first) {
+  const toast = document.getElementById('autolock-toast');
+  const text = document.getElementById('autolock-toast-text');
+  const count = document.getElementById('autolock-toast-count');
+  if (!toast) return;
+  if (first) {
+    toast.classList.remove('hidden');
+    // Texte statique : annoncé une seule fois, le décompte visuel est masqué aux lecteurs d'écran
+    if (text) text.textContent = 'Verrouillage automatique imminent.';
+  }
+  if (count) count.textContent = `${secondsLeft} s`;
+}
+
+function hideLockWarning() {
+  document.getElementById('autolock-toast')?.classList.add('hidden');
+  const text = document.getElementById('autolock-toast-text');
+  if (text) text.textContent = '';
+}
+
+const autoLock = createAutoLock({
+  getTimeoutMs: () => lockSettings.autoLockMs,
+  isBusy: isLockExempt,
+  onLock: (reason) => lockNow(reason),
+  onCover: setPrivacyCover,
+  onWarning: showLockWarning,
+  onWarningClear: hideLockWarning
+});
+
+function onVaultUnlocked() {
+  uiLocked = false;
+  pendingKeyPurge = false;
+  document.body.classList.remove('vault-locked');
+  autoLock.start();
+}
+
+// Retire le contenu sensible du DOM (pas seulement un recouvrement)
+function purgeSensitiveUi() {
+  document.querySelectorAll('canvas').forEach((c) => { c.width = 0; c.height = 0; });
+  document.querySelectorAll('video, audio').forEach((m) => {
+    m.pause();
+    m.removeAttribute('src');
+    m.load();
+  });
+  document.querySelectorAll('img[src^="blob:"]').forEach((img) => img.removeAttribute('src'));
+
   closeNotifPermModal();
+  closeOtpModal();
+  closeOpenModal();
+  closeViewNoteModal();
+  closeEditNoteModal();
+  closeManageEntityModal();
+  document.getElementById('edit-file-modal')?.classList.add('hidden');
+  dismissQuickFillNotification();
+  hideLockWarning();
+  document.getElementById('add-menu-dropdown')?.classList.add('hidden');
+  blobUrls.forEach((url) => URL.revokeObjectURL(url));
+  blobUrls.clear();
+  currentPreviewUrl = null;
+
+  document.querySelectorAll('.modal-backdrop input:not([type="file"]):not([type="checkbox"]), .modal-backdrop textarea').forEach((el) => { el.value = ''; });
+  [
+    'file-list', 'people-bar', 'folders-bar', 'active-filters', 'vault-status', 'file-details-grid', 'preview-container',
+    'view-note-secrets', 'view-note-attachments', 'view-note-body', 'view-note-details', 'view-note-banner',
+    'note-secrets-editor', 'note-attachments-editor', 'edit-file-suggest', 'manage-entity-info',
+    'edit-file-person', 'edit-file-type', 'edit-file-folder', 'note-person-select', 'note-folder-select',
+    'otp-code', 'otp-institution', 'otp-sender', 'otp-account', 'otp-time', 'otp-status', 'quick-fill-toast'
+  ].forEach((id) => document.getElementById(id)?.replaceChildren());
+  ['open-modal-title', 'file-viewer-title'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = 'Document';
+  });
+  const noteTitle = document.getElementById('view-note-title');
+  if (noteTitle) noteTitle.textContent = 'CATÉGORIE';
+  const count = document.getElementById('file-count');
+  if (count) count.textContent = '0';
+  const searchInput = document.getElementById('search-input');
+  if (searchInput) searchInput.value = '';
+  window.getSelection?.()?.removeAllRanges();
+  document.body.classList.remove('focus-blur');
+}
+
+function clearClipboardBestEffort() {
+  if (!sensitiveClipboard || !navigator.clipboard) return;
+  const attempt = () => navigator.clipboard.writeText('').then(() => { sensitiveClipboard = false; }, () => {});
+  if (document.hasFocus()) attempt();
+  else window.addEventListener('focus', () => { if (sensitiveClipboard) attempt(); }, { once: true });
+}
+
+// Efface la clé et les données en mémoire (reporté si un envoi est en cours)
+function finishKeyPurge() {
+  if (!pendingKeyPurge) return;
+  pendingKeyPurge = false;
+  lockVaultMemory();
   vaultData = { folders: [], files: [], people: [] };
+  otpPushConfig = null;
+  displayedOtpCode = '';
   activeFolderId = 'all';
   activePersonId = 'all';
   activeTypeId = 'all';
   searchQuery = '';
-  const searchInput = document.getElementById('search-input');
-  if (searchInput) searchInput.value = '';
-  const fileList = document.getElementById('file-list');
-  if (fileList) fileList.innerHTML = '';
-  closeOpenModal();
-  closeViewNoteModal();
-  closeEditNoteModal();
-  dismissQuickFillNotification();
-  document.getElementById('vault-view')?.classList.add('hidden');
-  document.getElementById('login-view')?.classList.remove('hidden');
-  document.getElementById('login-status').textContent = 'Coffre verrouillé.';
-  refreshLoginMode();
+  const worker = tesseractWorkerPromise;
+  tesseractWorkerPromise = null;
+  worker?.then((w) => w.terminate?.()).catch(() => {});
+  purgeUploadUi();
+  document.getElementById('vault-status')?.replaceChildren();
 }
 
-document.getElementById('btn-lock-manual').onclick = lockNow;
+function lockNow(reason = 'manual', { broadcast = true } = {}) {
+  autoLock.stop();
+  uiLocked = true;
+  document.body.classList.add('vault-locked');
+  purgeSensitiveUi();
+  document.getElementById('vault-view')?.classList.add('hidden');
+  document.getElementById('login-view')?.classList.remove('hidden');
+  document.getElementById('login-status').textContent = LOCK_MESSAGES[reason] || LOCK_MESSAGES.manual;
+  refreshLoginMode();
+  clearClipboardBestEffort();
+  if (broadcast) lockChannel?.postMessage({ type: 'lock', id: tabId });
+  pendingKeyPurge = true;
+  onUploadsIdle(finishKeyPurge);
+}
+
+document.getElementById('btn-lock-manual').onclick = () => lockNow('manual');
+
+lockChannel?.addEventListener('message', (e) => {
+  if (e.data?.type === 'lock' && e.data.id !== tabId && (!uiLocked || isUnlocked())) lockNow('other-tab', { broadcast: false });
+});
+
+['pointerdown', 'keydown', 'wheel', 'scroll', 'touchstart'].forEach((type) => {
+  document.addEventListener(type, () => autoLock.activity(), { passive: true, capture: true });
+});
+setInterval(() => autoLock.tick(), 1000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') autoLock.hidden();
+  else autoLock.visible();
+});
+window.addEventListener('pagehide', () => autoLock.hidden());
+window.addEventListener('pageshow', (e) => { if (e.persisted) autoLock.visible(); });
+// Le sélecteur de fichiers met la page en arrière-plan sur Android
+document.addEventListener('click', (e) => {
+  if (e.target instanceof HTMLInputElement && e.target.type === 'file') suspendAutoLock();
+}, true);
+document.getElementById('btn-autolock-stay')?.addEventListener('click', () => autoLock.keepAlive());
+
+// Option PC : flou quand la fenêtre perd le focus
+const hasFinePointer = window.matchMedia?.('(pointer: fine)').matches;
+window.addEventListener('blur', () => {
+  if (lockSettings.blurOnFocusLoss && hasFinePointer && !uiLocked && document.visibilityState === 'visible') {
+    document.body.classList.add('focus-blur');
+  }
+});
+window.addEventListener('focus', () => document.body.classList.remove('focus-blur'));
+
+function initLockSettingsUi() {
+  const select = document.getElementById('auto-lock-select');
+  const blurBox = document.getElementById('blur-on-focus-loss');
+  if (select) {
+    AUTO_LOCK_CHOICES.forEach(({ ms, label }) => {
+      const opt = document.createElement('option');
+      opt.value = String(ms);
+      opt.textContent = label;
+      select.appendChild(opt);
+    });
+    select.value = String(lockSettings.autoLockMs);
+    select.addEventListener('change', () => {
+      Object.assign(lockSettings, saveLockSettings(localStorage, { ...lockSettings, autoLockMs: select.value }));
+      autoLock.keepAlive();
+    });
+  }
+  if (blurBox) {
+    blurBox.checked = lockSettings.blurOnFocusLoss;
+    blurBox.addEventListener('change', () => {
+      Object.assign(lockSettings, saveLockSettings(localStorage, { ...lockSettings, blurOnFocusLoss: blurBox.checked }));
+      if (!blurBox.checked) document.body.classList.remove('focus-blur');
+    });
+  }
+}
+initLockSettingsUi();
 
 // --- RECHERCHE ---
 document.getElementById('search-input').oninput = (e) => {
@@ -1957,7 +2167,7 @@ function renderActiveFilters() {
 
 function renderFiles() {
   const list = document.getElementById('file-list');
-  if (!list) return;
+  if (!list || uiLocked) return;
   list.innerHTML = '';
   renderPeopleBar();
   renderActiveFilters();
@@ -2031,8 +2241,8 @@ async function openDocumentModal(fileMeta) {
     const blob = new Blob([decBuffer], { type: mime });
     const fileObj = new File([blob], fileMeta.name, { type: mime, lastModified: Date.now() });
 
-    if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
-    currentPreviewUrl = URL.createObjectURL(blob);
+    if (currentPreviewUrl) revokeBlobUrl(currentPreviewUrl);
+    currentPreviewUrl = createBlobUrl(blob);
 
     const titleEl = document.getElementById('open-modal-title');
     if (titleEl) titleEl.textContent = fileMeta.name;
@@ -2128,12 +2338,14 @@ async function openDocumentModal(fileMeta) {
       btnOpenApp.onclick = async () => {
         if (navigator.canShare && navigator.canShare({ files: [fileObj] })) {
           try {
+            suspendAutoLock();
             await navigator.share({ files: [fileObj], title: fileMeta.name });
             return;
           } catch (err) {
             if (err.name === 'AbortError') return;
           }
         }
+        suspendAutoLock();
         window.open(currentPreviewUrl, '_blank');
       };
     }
@@ -2145,6 +2357,7 @@ async function openDocumentModal(fileMeta) {
         a.href = currentPreviewUrl;
         a.download = fileMeta.name;
         document.body.appendChild(a);
+        suspendAutoLock(20000);
         a.click();
         a.remove();
       };
@@ -2193,7 +2406,7 @@ function closeOpenModal() {
     previewBox.onkeydown = null;
   }
   if (currentPreviewUrl) {
-    URL.revokeObjectURL(currentPreviewUrl);
+    revokeBlobUrl(currentPreviewUrl);
     currentPreviewUrl = null;
   }
 }
@@ -2478,10 +2691,14 @@ async function copyToClipboard(text, btnEl, feedback = '✅', isSensitive = true
       setTimeout(() => { btnEl.innerHTML = prevHtml; }, 1400);
     }
     if (isSensitive) {
+      sensitiveClipboard = true;
       if (clipboardClearTimeout) clearTimeout(clipboardClearTimeout);
       clipboardClearTimeout = setTimeout(async () => {
         try {
-          if (document.hasFocus()) await navigator.clipboard.writeText('');
+          if (document.hasFocus()) {
+            await navigator.clipboard.writeText('');
+            sensitiveClipboard = false;
+          }
         } catch (_) {}
       }, 30000);
     }
@@ -3046,8 +3263,8 @@ function openViewNoteModal(noteItem) {
             showLoadingOverlay(`Déchiffrement de ${att.name}...`);
             const decBuffer = await downloadDecryptedFile(att.id, att);
             const blob = new Blob([decBuffer], { type: mime });
-            if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
-            currentPreviewUrl = URL.createObjectURL(blob);
+            if (currentPreviewUrl) revokeBlobUrl(currentPreviewUrl);
+            currentPreviewUrl = createBlobUrl(blob);
             status.textContent = '';
             await openFileViewer(att, mime, decBuffer);
           } catch (err) {
@@ -3079,14 +3296,15 @@ function openViewNoteModal(noteItem) {
             showLoadingOverlay(`Déchiffrement de ${att.name}...`);
             const decBuffer = await downloadDecryptedFile(att.id, att);
             const blob = new Blob([decBuffer], { type: mime });
-            const url = URL.createObjectURL(blob);
+            const url = createBlobUrl(blob);
             const a = document.createElement('a');
             a.href = url;
             a.download = att.name;
             document.body.appendChild(a);
+            suspendAutoLock(20000);
             a.click();
             a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 4000);
+            setTimeout(() => revokeBlobUrl(url), 4000);
             status.textContent = '';
           } catch (err) {
             status.textContent = 'Erreur : ' + err.message;
@@ -3744,6 +3962,7 @@ configureUploadQueue({
     status.textContent = '';
   },
   onBatchDone: (results) => {
+    if (uiLocked) return;
     const entries = results.map((r) => vaultData.files.find((f) => f.id === r.fileId)).filter(Boolean);
     if (entries.length > 0) openEditFileModal(entries, true);
   }

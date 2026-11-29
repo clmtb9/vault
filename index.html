@@ -571,6 +571,28 @@
     .template-chip.active {
       background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 500;
     }
+
+    /* Verrouillage automatique : recouvrement opaque appliqué sans transition */
+    .privacy-cover {
+      position: fixed; inset: 0; z-index: 2147483647; background: var(--bg);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+      color: var(--text-muted); transition: none !important; animation: none !important;
+    }
+    .autolock-toast {
+      position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 400;
+      display: flex; align-items: center; gap: 12px; padding: 10px 14px; max-width: calc(100vw - 24px);
+      background: var(--surface); color: var(--text); border: 2px solid var(--accent); border-radius: 12px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.25); font-size: 14px;
+    }
+    .autolock-toast-count { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .lock-settings { margin: 0 0 10px; font-size: 13px; color: var(--text-muted); }
+    .lock-settings summary { cursor: pointer; padding: 4px 0; }
+    .lock-settings-body { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px; max-width: 360px; }
+    .lock-settings-body select { margin: 0; }
+    .lock-check { display: flex; align-items: center; gap: 8px; }
+    .lock-check input { width: auto; margin: 0; }
+    body.vault-locked #upload-queue-panel, body.vault-locked #upload-overlay { display: none !important; }
+    body.focus-blur .container, body.focus-blur .modal-backdrop, body.focus-blur .file-viewer-backdrop { filter: blur(16px); }
   </style>
 </head>
 <body>
@@ -664,6 +686,16 @@
           <button id="btn-lock-manual" class="icon-btn" title="Verrouiller maintenant">🔒 Verrouiller</button>
         </div>
       </div>
+
+      <details id="lock-settings" class="lock-settings">
+        <summary>⏱ Verrouillage automatique</summary>
+        <div class="lock-settings-body">
+          <label for="auto-lock-select">Verrouiller après inactivité</label>
+          <select id="auto-lock-select"></select>
+          <label class="lock-check"><input type="checkbox" id="blur-on-focus-loss" /> Flouter le contenu quand la fenêtre perd le focus (PC)</label>
+          <p class="status-text" style="margin:0; text-align:left;">Meilleur effort : une application web ne peut pas empêcher la capture d’écran de la liste des applications récentes. Le contenu est masqué dès que l’application passe en arrière-plan.</p>
+        </div>
+      </details>
 
       <div class="toolbar">
         <div class="search-wrapper">
@@ -925,6 +957,17 @@
     <div id="upload-panel-list"></div>
   </div>
   <input id="upload-resume-input" type="file" class="hidden" />
+
+  <div id="autolock-toast" class="autolock-toast hidden" role="status" aria-live="polite" aria-atomic="true">
+    <span id="autolock-toast-text"></span>
+    <span id="autolock-toast-count" class="autolock-toast-count" aria-hidden="true"></span>
+    <button type="button" id="btn-autolock-stay" class="primary">Rester</button>
+  </div>
+
+  <div id="privacy-cover" class="privacy-cover hidden" aria-hidden="true">
+    <div class="lock-icon">🔒</div>
+    <div>Coffre protégé</div>
+  </div>
 
   <script type="module" src="./app.js"></script>
 </body>

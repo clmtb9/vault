@@ -353,7 +353,35 @@ async function processLoop() {
     running = false;
     try { await wakeLock?.release(); } catch (_) {}
     wakeLock = null;
+    const callbacks = idleCallbacks.splice(0);
+    callbacks.forEach((cb) => { try { cb(); } catch (_) {} });
   }
+}
+
+// --- Verrouillage : l'envoi en cours se termine avant la purge de la clé ---
+const idleCallbacks = [];
+
+export function hasActiveUploads() {
+  return running || items.some((i) => ACTIVE_STATUSES.includes(i.status));
+}
+
+// Appelle cb une fois la file vide (immédiatement si aucun envoi n'est actif)
+export function onUploadsIdle(cb) {
+  if (hasActiveUploads()) idleCallbacks.push(cb);
+  else cb();
+}
+
+// Retire du DOM les noms de fichiers (lignes terminées et envois interrompus)
+export function purgeUploadUi() {
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (ACTIVE_STATUSES.includes(items[i].status)) continue;
+    unmountRow(items[i].ui);
+    items[i].ui = null;
+    items.splice(i, 1);
+  }
+  interruptedRows.forEach((r) => unmountRow(r));
+  interruptedRows = [];
+  refreshOverlay();
 }
 
 function removeItem(item) {

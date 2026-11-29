@@ -33,7 +33,7 @@ jobs:
       - name: Préparer l'artefact statique (sans backend)
         run: |
           mkdir -p _site
-          cp index.html app.js vault-core.js sw.js manifest.json _site/
+          cp index.html app.js vault-core.js sw.js manifest.json icon-*.png _site/
           if [ -d "icons" ]; then cp -r icons _site/; fi
 
       - name: Setup Pages

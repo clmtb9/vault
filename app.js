@@ -1668,7 +1668,9 @@ async function sendNoteToQuickNotification(noteItem) {
         });
       }
 
-      // Auto-fermeture des notifications après 60 secondes
+      // Fermeture après 60 s déléguée au Service Worker (survit à la mise en arrière-plan de la page)
+      const sw = reg.active || navigator.serviceWorker.controller;
+      if (sw) sw.postMessage({ type: 'VAULT_NOTIF_AUTOCLOSE', entryId: noteItem.id, delayMs: 60000 });
       setTimeout(async () => {
         try {
           const notifs = await reg.getNotifications();

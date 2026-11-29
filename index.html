@@ -220,6 +220,24 @@
     .otp-history-code { font: bold 20px monospace; letter-spacing: .1em; }
     .otp-history-actions { display: flex; flex-wrap: wrap; gap: 6px; }
     .otp-history-empty { color: var(--text-muted); font-size: 14px; padding: 8px 0; }
+    .settings-modal { max-width: 600px; max-height: 92vh; overflow-y: auto; }
+    .settings-section { border-top: 1px solid var(--border); padding: 12px 0; }
+    .settings-section h3 { margin: 0 0 8px; font-size: 15px; }
+    .settings-row { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+    .settings-row > label, .settings-row .settings-label { font-size: 13px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .settings-row select, .settings-row input[type="text"], .settings-row input[type="password"] { margin: 0; }
+    .settings-note { font-size: 12px; color: var(--text-muted); margin: 0; }
+    .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .settings-stat { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 2px 0; overflow-wrap: anywhere; }
+    .settings-bar { height: 8px; border-radius: 999px; background: var(--border); overflow: hidden; margin: 2px 0 6px; }
+    .settings-bar > span { display: block; height: 100%; background: var(--accent); }
+    .badge { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+    .badge-device { background: var(--surface); }
+    .badge-shared { background: var(--surface); border-style: dashed; }
+    .qr-box { width: 200px; max-width: 100%; margin: 8px auto; background: #fff; padding: 8px; border-radius: 8px; }
+    .qr-box svg { width: 100%; height: auto; display: block; }
+    .setup-guide { font-size: 13px; padding-left: 20px; margin: 10px 0; }
+    .mono { font-family: monospace; }
 
     .preview-box {
       width: 100%; min-height: 140px; max-height: 44vh; border-radius: 10px;
@@ -653,16 +671,32 @@
       <div id="panel-setup-pc">
         <p class="subtitle">Configurez un code PIN ou mot de passe local pour déverrouiller ce PC sans clé USB.</p>
         <label style="font-size:12px; color:var(--text-muted);">1. Clé Maître (copiée depuis votre téléphone via 🔑)</label>
-        <input id="pc-master-key-input" type="text" placeholder="Collez la Clé Maître..." style="margin: 4px 0 12px;" />
+        <input id="pc-master-key-input" type="text" placeholder="Collez la Clé Maître..." autocomplete="off" style="margin: 4px 0 12px;" />
 
-        <label style="font-size:12px; color:var(--text-muted);">2. Choisissez un code PIN ou mot de passe pour ce PC</label>
+        <label for="pc-device-name" style="font-size:12px; color:var(--text-muted);">2. Nom de cet appareil</label>
+        <input id="pc-device-name" type="text" maxlength="60" placeholder="Ex : PC bureau" autocomplete="off" style="margin: 4px 0 12px;" />
+
+        <label for="pc-pin-input" style="font-size:12px; color:var(--text-muted);">3. Code PIN ou mot de passe pour ce PC</label>
         <input id="pc-pin-input" type="password" placeholder="Minimum 4 caractères..." style="margin: 4px 0 14px;" />
 
         <button id="btn-setup-pc-pin" class="primary full-width">Générer la clé PC</button>
 
         <div id="pc-setup-output" class="hidden" style="margin-top:16px;">
-          <p style="font-size:13px; font-weight:500; margin-bottom:6px;">3. Ajoutez ce JSON dans <code>ALLOWED_USERS_JSON</code> sur Scaleway, redéployez, puis revenez déverrouiller :</p>
-          <textarea id="pc-public-key-json" rows="4" readonly style="font-family:monospace; font-size:12px;"></textarea>
+          <p style="font-size:13px; font-weight:500; margin-bottom:6px;">Entrée à coller dans <code>ALLOWED_USERS_JSON</code> (Scaleway) :</p>
+          <p class="status-text" style="margin:0 0 6px; text-align:left;">Empreinte de la clé : <strong id="pc-fingerprint" class="mono"></strong></p>
+          <textarea id="pc-public-key-json" rows="4" readonly aria-label="Entrée ALLOWED_USERS_JSON" style="font-family:monospace; font-size:12px;"></textarea>
+          <div id="pc-entry-validation" class="status-text" role="status" aria-live="polite" style="text-align:left;"></div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin:8px 0;">
+            <button type="button" id="btn-copy-user-entry" class="primary">Copier l’entrée</button>
+          </div>
+          <div id="pc-qr" class="qr-box" role="img" aria-label="QR code de l’entrée ALLOWED_USERS_JSON"></div>
+          <ol class="setup-guide">
+            <li>Ouvrez la configuration de la fonction Scaleway (variables d’environnement).</li>
+            <li>Ajoutez l’entrée ci-dessus dans le tableau <code>ALLOWED_USERS_JSON</code> (séparée des autres par une virgule), enregistrez.</li>
+            <li>Redéployez la fonction, puis testez la connexion :</li>
+          </ol>
+          <button type="button" id="btn-test-connection" class="full-width">Tester la connexion</button>
+          <div id="pc-test-result" class="status-text" role="status" aria-live="polite"></div>
         </div>
       </div>
 
@@ -701,19 +735,10 @@
           <button id="btn-otp-history" class="icon-btn" title="Codes 2FA reçus récemment">🔢 Codes récents</button>
           <button id="btn-ocr-index" class="icon-btn hidden" title="Indexer le texte (OCR) des documents non analysés">🔎 Indexer OCR</button>
           <button id="btn-share-key" class="icon-btn" title="Partager la Clé Maître">🔑</button>
+          <button id="btn-open-settings" class="icon-btn" title="Réglages">⚙️ Réglages</button>
           <button id="btn-lock-manual" class="icon-btn" title="Verrouiller maintenant">🔒 Verrouiller</button>
         </div>
       </div>
-
-      <details id="lock-settings" class="lock-settings">
-        <summary>⏱ Verrouillage automatique</summary>
-        <div class="lock-settings-body">
-          <label for="auto-lock-select">Verrouiller après inactivité</label>
-          <select id="auto-lock-select"></select>
-          <label class="lock-check"><input type="checkbox" id="blur-on-focus-loss" /> Flouter le contenu quand la fenêtre perd le focus (PC)</label>
-          <p class="status-text" style="margin:0; text-align:left;">Meilleur effort : une application web ne peut pas empêcher la capture d’écran de la liste des applications récentes. Le contenu est masqué dès que l’application passe en arrière-plan.</p>
-        </div>
-      </details>
 
       <div class="toolbar">
         <div class="search-wrapper">
@@ -759,6 +784,34 @@
       </div>
     </div>
 
+  </div>
+
+  <!-- MODALE : RÉGLAGES -->
+  <div id="settings-modal" class="modal-backdrop hidden" style="z-index: 320;" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+    <div class="modal settings-modal">
+      <div class="modal-header">
+        <h2 id="settings-heading" style="margin:0; font-size:18px;">Réglages</h2>
+        <button id="btn-close-settings" class="icon-btn" aria-label="Fermer les réglages">✕</button>
+      </div>
+      <p class="status-text" style="margin:0 0 12px; text-align:left;">
+        <span class="badge badge-device">📱 Cet appareil</span> : enregistré sur cet appareil uniquement.
+        <span class="badge badge-shared">☁ Partagé</span> : enregistré dans l’index chiffré, commun à tous vos appareils.
+      </p>
+      <div id="settings-body"></div>
+    </div>
+  </div>
+
+  <!-- MODALE : APPAREILS AUTORISÉS -->
+  <div id="devices-modal" class="modal-backdrop hidden" style="z-index: 330;" role="dialog" aria-modal="true" aria-labelledby="devices-heading">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="devices-heading" style="margin:0; font-size:17px;">Appareils autorisés</h2>
+        <button id="btn-close-devices" class="icon-btn" aria-label="Fermer">✕</button>
+      </div>
+      <p class="status-text" style="margin:0 0 10px; text-align:left;">Pour ajouter un appareil, ouvrez l’application sur celui-ci puis « Initialiser ou ajouter un appareil ». La liste se complète à chaque déverrouillage d’un appareil.</p>
+      <div id="devices-list" class="otp-history-list"></div>
+      <div id="devices-revoke-result" class="status-text" role="status" aria-live="polite" style="text-align:left;"></div>
+    </div>
   </div>
 
   <!-- MODALE : CODES 2FA RÉCENTS (en mémoire uniquement) -->

@@ -365,6 +365,18 @@ export function hasActiveUploads() {
   return running || items.some((i) => ACTIVE_STATUSES.includes(i.status));
 }
 
+// Résumé pour l'écran de réglages : envois en cours/en file, en erreur, interrompus (reprise possible)
+export function uploadSummary() {
+  const now = Date.now();
+  const interrupted = Object.values(loadState())
+    .filter((st) => !items.some((i) => i.fileId === st.fileId) && now - (st.updatedAt || 0) <= STATE_MAX_AGE_MS).length;
+  return {
+    active: items.filter((i) => ACTIVE_STATUSES.includes(i.status)).length,
+    failed: items.filter((i) => i.status === 'error').length,
+    interrupted
+  };
+}
+
 // Appelle cb une fois la file vide (immédiatement si aucun envoi n'est actif)
 export function onUploadsIdle(cb) {
   if (hasActiveUploads()) idleCallbacks.push(cb);

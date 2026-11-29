@@ -26,12 +26,10 @@ function expiryDaysUntil(iso) {
   return Math.round((new Date(y, m - 1, d) - today) / 86400000);
 }
 
-function expiryStage(days) {
+function expiryStage(days, stages) {
   if (days <= 0) return 0;
-  if (days <= 1) return 1;
-  if (days <= 7) return 7;
-  if (days <= 30) return 30;
-  return null;
+  const reached = stages.filter((s) => days <= s);
+  return reached.length ? Math.min(...reached) : null;
 }
 
 async function checkExpiriesInBackground() {
@@ -39,9 +37,11 @@ async function checkExpiriesInBackground() {
   const res = await cache.match(EXPIRY_URL);
   if (!res) return;
   const schedule = await res.json();
+  // Paliers actifs écrits par l'application (réglages partagés) ; absent = 30, 7 et 1 jour
+  const stages = Array.isArray(schedule.stages) ? schedule.stages : [30, 7, 1];
   const due = [];
   for (const item of schedule.items || []) {
-    const stage = expiryStage(expiryDaysUntil(item.due));
+    const stage = expiryStage(expiryDaysUntil(item.due), stages);
     if (stage !== null && stage < item.stage) {
       item.stage = stage;
       due.push(item);
@@ -161,6 +161,16 @@ self.addEventListener('push', (event) => {
       otp = event.data?.json();
     } catch (err) {
       console.error('Notification Push invalide', err);
+    }
+    if (otp && otp.type === 'VAULT_TEST') {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      windows.forEach((c) => c.postMessage({ type: 'VAULT_PUSH_TEST_OK', sentAt: Number(otp.sentAt) || 0 }));
+      await self.registration.showNotification('Test des notifications', {
+        body: 'Les notifications Vault fonctionnent.',
+        tag: 'vault-push-test',
+        icon: '/vault/icon-192.png'
+      });
+      return;
     }
     if (!otp || otp.type !== 'VAULT_OTP' || !/^\d{4,8}$/.test(otp.code) ||
         typeof otp.institution !== 'string' || typeof otp.recipientAccount !== 'string' ||

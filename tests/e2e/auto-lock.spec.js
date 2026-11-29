@@ -76,7 +76,7 @@ test('option « dès l’arrière-plan » verrouille immédiatement', async ({ c
   await page.fill('#login-pin-input', '1234');
   await page.click('#btn-unlock-pin');
   await expect(page.locator('#vault-view')).toBeVisible();
-  await page.click('#lock-settings summary');
+  await page.click('#btn-open-settings');
   await page.selectOption('#auto-lock-select', '0');
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });

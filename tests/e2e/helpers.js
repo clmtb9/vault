@@ -11,10 +11,13 @@ export const hasLocalPinAccount = () => true;
 export const isUnlocked = () => unlocked;
 export function lockVaultMemory() { unlocked = false; window.__vaultStub.lockCalls++; }
 export const apiCall = async (payload) => { window.__vaultStub.calls.push(payload); return (window.__apiResponses && window.__apiResponses[payload.action]) || {}; };
-export const setupLocalPinAccess = async () => ({ id: 'stub-cred-id', publicKey: 'c3R1Yg==', counter: 0 });
+export const setupLocalPinAccess = async () => ({ id: 'stub-cred-id-0001', publicKey: btoa(String.fromCharCode(0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 0x20, ...new Array(67).fill(7))), counter: 0 });
 export const unlockWithLocalPin = async () => { unlocked = true; };
 export const unlockWithBiometrics = async () => { unlocked = true; };
-export const verifySensitiveAction = async () => {};
+export const verifySensitiveAction = async () => { window.__vaultStub.reauth = (window.__vaultStub.reauth || 0) + 1; if (window.__reauthFails) throw new Error('Confirmation annulée.'); };
+export const getCurrentDevice = () => ({ id: 'cur-device-0001', name: 'Test PC', kind: 'pc' });
+export const changeLocalPin = async () => {};
+export const deleteDeviceKey = async (id) => { window.__vaultStub.deleted.push('keys/' + id + '.enc'); };
 export const registerPasskey = async () => ({});
 export const bindMasterKey = async () => {};
 export const readEncryptedJson = async () => JSON.parse(JSON.stringify(window.__vaultIndex));
@@ -27,7 +30,6 @@ export const deleteChunks = async () => {};
 export const exportRawMasterKeyB64 = async () => '';
 export const s3Delete = async (key) => { window.__vaultStub.deleted.push(key); };
 export const testDeviceConnection = async () => (window.__testConnectionResult || 'ok');
-export const generateDeviceCredential = async (pin) => ({ id: 'dev-' + pin, publicKey: 'c3R1Yg==', counter: 0 });
 `;
 
 export const INDEX = {

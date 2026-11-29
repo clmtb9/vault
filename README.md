@@ -8,6 +8,22 @@ PWA de coffre-fort chiffré, JavaScript vanilla (modules ES), publiée sur GitHu
 - Compte à rebours (`otp.js`) : barre + `mm:ss`, alerte sous 30 s (texte + motif, pas la couleur seule), « Code probablement expiré » à zéro (copie toujours possible). Sans durée détectée : « Reçu il y a X min ». Voir `backend/OTP-SETUP.md` pour la détection côté Scaleway.
 - Historique « Codes récents » : en mémoire uniquement, 10 entrées / 10 min par défaut (5/10/30 min ou désactivé), doublons < 60 s ignorés, codes masqués (re-masquage automatique), purge au verrouillage, à la fermeture et via « Tout effacer ». Seuls les codes reçus application ouverte sont captés.
 
+## Réglages
+
+Écran unique « ⚙️ Réglages » (`settings-view.js`). Deux portées, signalées par un badge :
+- **📱 Cet appareil** : `localStorage` clé `vault_settings_v1` (verrouillage, flou, re-masquage, effacement du presse-papiers, historique 2FA, Wi-Fi seulement…). Schéma versionné (`settings.js`), champ absent = valeur par défaut sûre, champs inconnus conservés.
+- **☁ Partagé** : `vaultData.settings` dans l’index chiffré (rappels 30/7/1 j, indexation automatique des nouveaux documents). Les paliers actifs sont recopiés dans le planning lu par le Service Worker.
+- Toute **baisse de sécurité** (délai plus long, flou désactivé, effacement plus tardif, historique plus long) exige `verifySensitiveAction()` (biométrie / PIN).
+- Sections : Sécurité (PIN, appareils, sauvegarde de la clé maître), Notifications (statut, abonnement, test de bout en bout `push-test`), Indexation/OCR (indexés, partiels « 5/42 pages », Continuer / Reconstruire, Wi-Fi seulement), Stockage (calculé depuis l’index + `navigator.storage.estimate()`), Synchronisation, À propos (commit via `version.json`, mise à jour disponible, export de l’index **sans secrets**).
+- Limites : le test « Wi-Fi seulement » repose sur `navigator.connection.type` (Android Chrome) ; s’il est indisponible l’indexation reste autorisée. Le test de notifications complet nécessite le backend mis à jour (`push-test`) ; sinon un test local est affiché.
+
+## Appareils (niveau A)
+
+- Sur le nouvel appareil (« Initialiser ou ajouter un appareil » → PC) : clé maître (jamais affichée ni journalisée, champ vidé), nom d’appareil, PIN local. Une paire ECDSA P-256 est générée (WebCrypto), la clé privée est chiffrée par le PIN (PBKDF2).
+- L’entrée affichée est exactement `{"id","publicKey","counter"}` (format de `ALLOWED_USERS_JSON` lu par `handler.js`), avec validation de forme, bouton Copier, QR code (bibliothèque locale `vendor/qrcode.mjs`) et empreinte courte `XXXX-XXXX` (SHA-256 de l’identifiant de l’appareil). Guide en 3 étapes et bouton « Tester la connexion » (`ok` / `appareil inconnu`).
+- Registre `vaultData.devices` (nom, empreinte, dernier accès) mis à jour à chaque déverrouillage ; « Révoquer » supprime `keys/<credentialId>.enc` (mobiles), retire l’appareil du registre et affiche l’entrée à retirer de `ALLOWED_USERS_JSON` (le serveur ne peut pas modifier sa propre configuration). L’appareil courant ne peut pas être révoqué.
+- Niveau B (approbation depuis un appareil existant) : hors périmètre.
+
 ## Verrouillage automatique
 
 - Délai réglable (⏱ « Verrouillage automatique ») : 30 s, 1 min, **2 min (défaut)**, 5 min, 15 min, « dès l’arrière-plan ». Pas d’option « Jamais » ; en mode « arrière-plan », une limite de 15 min s’applique aussi en avant-plan.

@@ -4,6 +4,7 @@ const LOCAL_VAULT_STORAGE_KEY = 'vault_local_pc_cred_v1';
 
 let sessionToken = null;
 let masterKey = null;
+let currentCredentialId = null;
 let webauthnLib = null;
 
 export async function getWebAuthn() {
@@ -130,7 +131,7 @@ function encodeCoseP256PublicKey(xBytes, yBytes) {
 }
 
 // Configuration initiale d'un accès PC par code PIN / mot de passe local
-export async function setupLocalPinAccess(pin, masterB64) {
+export async function setupLocalPinAccess(pin, masterB64, deviceName = '') {
   if (!pin || pin.length < 4) throw new Error('Le code PIN / mot de passe doit contenir au moins 4 caractères.');
   if (!masterB64) throw new Error('Renseignez la Clé Maître.');
 
@@ -154,6 +155,7 @@ export async function setupLocalPinAccess(pin, masterB64) {
 
   localStorage.setItem(LOCAL_VAULT_STORAGE_KEY, JSON.stringify({
     id: credId,
+    name: String(deviceName || '').trim().slice(0, 60),
     saltB64: bufToB64(salt),
     dataB64: bufToB64(encryptedPayload)
   }));
@@ -165,24 +167,37 @@ export async function setupLocalPinAccess(pin, masterB64) {
   };
 }
 
-// Déverrouillage via le code PIN / mot de passe local du PC
-export async function unlockWithLocalPin(pin, onProgress) {
-  const rawStore = localStorage.getItem(LOCAL_VAULT_STORAGE_KEY);
-  if (!rawStore) throw new Error('Aucun code PIN configuré sur ce PC. Passez par "Initialiser".');
-
-  const stored = JSON.parse(rawStore);
-  onProgress('1/3 Vérification du code PIN...');
-
-  let secrets;
-  try {
-    const pinKey = await derivePinKey(pin, b64ToBuf(stored.saltB64));
-    const decBuf = await decryptData(pinKey, b64ToBuf(stored.dataB64));
-    secrets = JSON.parse(new TextDecoder().decode(decBuf));
-  } catch (_) {
-    throw new Error('Code PIN ou mot de passe incorrect.');
+// Informations non secrètes sur l'appareil courant (PC : identifiant local ; mobile : dernier identifiant utilisé)
+export function getCurrentDevice() {
+  if (hasLocalPinAccount()) {
+    try {
+      const stored = JSON.parse(localStorage.getItem(LOCAL_VAULT_STORAGE_KEY));
+      return { id: stored.id, name: stored.name || '', kind: 'pc' };
+    } catch (_) { /* repli ci-dessous */ }
   }
+  return currentCredentialId ? { id: currentCredentialId, name: localStorage.getItem('vault_device_name_v1') || '', kind: 'mobile' } : null;
+}
 
-  onProgress('2/3 Authentification auprès du serveur...');
+// Changement du code PIN local : l'ancien PIN déchiffre, le nouveau rechiffre avec un nouveau sel
+export async function changeLocalPin(oldPin, newPin) {
+  if (!newPin || newPin.length < 4) throw new Error('Le nouveau code PIN / mot de passe doit contenir au moins 4 caractères.');
+  const stored = JSON.parse(localStorage.getItem(LOCAL_VAULT_STORAGE_KEY) || 'null');
+  if (!stored) throw new Error('Aucun code PIN configuré sur ce PC.');
+  let secretPayload;
+  try {
+    const oldKey = await derivePinKey(oldPin, b64ToBuf(stored.saltB64));
+    secretPayload = await decryptData(oldKey, b64ToBuf(stored.dataB64));
+  } catch (_) {
+    throw new Error('Ancien code PIN ou mot de passe incorrect.');
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const newKey = await derivePinKey(newPin, salt);
+  const encrypted = await encryptData(newKey, secretPayload);
+  localStorage.setItem(LOCAL_VAULT_STORAGE_KEY, JSON.stringify({ ...stored, saltB64: bufToB64(salt), dataB64: bufToB64(encrypted) }));
+}
+
+// Authentification auprès du serveur avec la clé ECDSA locale (signature WebAuthn simulée)
+async function authenticateWithStoredKey(secrets, stored) {
   const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
 
   const rpIdHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(RP_ID)));
@@ -230,8 +245,44 @@ export async function unlockWithLocalPin(pin, onProgress) {
     clientExtensionResults: {}
   };
 
-  const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential });
+  return apiCall({ action: 'auth-verify', challengeToken, credential });
+}
+
+async function decryptLocalSecrets(pin) {
+  const rawStore = localStorage.getItem(LOCAL_VAULT_STORAGE_KEY);
+  if (!rawStore) throw new Error('Aucun code PIN configuré sur ce PC. Passez par "Initialiser".');
+  const stored = JSON.parse(rawStore);
+  try {
+    const pinKey = await derivePinKey(pin, b64ToBuf(stored.saltB64));
+    const decBuf = await decryptData(pinKey, b64ToBuf(stored.dataB64));
+    return { stored, secrets: JSON.parse(new TextDecoder().decode(decBuf)) };
+  } catch (_) {
+    throw new Error('Code PIN ou mot de passe incorrect.');
+  }
+}
+
+// Test de connexion d'un appareil fraîchement configuré : 'ok' ou 'unknown-device' (absent de ALLOWED_USERS_JSON).
+// Ne modifie ni la session ni la clé maître en mémoire.
+export async function testDeviceConnection(pin) {
+  const { stored, secrets } = await decryptLocalSecrets(pin);
+  try {
+    const res = await authenticateWithStoredKey(secrets, stored);
+    return res?.sessionToken ? 'ok' : 'unknown-device';
+  } catch (err) {
+    if (/non autoris/i.test(err.message)) return 'unknown-device';
+    throw err;
+  }
+}
+
+// Déverrouillage via le code PIN / mot de passe local du PC
+export async function unlockWithLocalPin(pin, onProgress) {
+  onProgress('1/3 Vérification du code PIN...');
+  const { stored, secrets } = await decryptLocalSecrets(pin);
+
+  onProgress('2/3 Authentification auprès du serveur...');
+  const authRes = await authenticateWithStoredKey(secrets, stored);
   sessionToken = authRes.sessionToken;
+  currentCredentialId = stored.id;
 
   onProgress('3/3 Chargement de la Clé Maître...');
   masterKey = await crypto.subtle.importKey(
@@ -286,6 +337,7 @@ export async function unlockWithBiometrics(onProgress) {
   onProgress('3/5 Vérification serveur...');
   const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential });
   sessionToken = authRes.sessionToken;
+  currentCredentialId = credential.id;
 
   onProgress('4/5 Récupération Clé Maître...');
   const wrappingKey = await deriveWrappingKey(prfResult);
@@ -471,6 +523,12 @@ export async function deleteStoredFile(fileId, meta = null) {
 
 export async function deleteChunks(fileId, indices) {
   for (const i of indices) await s3Delete(chunkKey(fileId, i)).catch(() => {});
+}
+
+// Révocation d'un appareil mobile : supprime sa clé maître enveloppée (l'entrée ALLOWED_USERS_JSON se retire côté Scaleway)
+export async function deleteDeviceKey(credentialId) {
+  if (!/^[A-Za-z0-9_-]{8,200}$/.test(credentialId)) throw new Error('Identifiant d’appareil invalide.');
+  await s3Delete(`keys/${credentialId}.enc`);
 }
 
 export async function exportRawMasterKeyB64() {

@@ -16,11 +16,22 @@ import {
   downloadDecryptedFile,
   deleteStoredFile,
   CHUNK_SIZE,
-  exportRawMasterKeyB64
+  exportRawMasterKeyB64,
+  getCurrentDevice,
+  changeLocalPin,
+  testDeviceConnection,
+  deleteDeviceKey
 } from './vault-core.js';
-import { configureUploadQueue, enqueueFiles, showInterruptedUploads, hasActiveUploads, onUploadsIdle, purgeUploadUi } from './upload-queue.js';
-import { createAutoLock, AUTO_LOCK_CHOICES } from './auto-lock.js';
-import { loadDeviceSettings, saveDeviceSettings, OTP_HISTORY_CHOICES } from './settings.js';
+import { configureUploadQueue, enqueueFiles, showInterruptedUploads, hasActiveUploads, onUploadsIdle, purgeUploadUi, uploadSummary } from './upload-queue.js';
+import { createAutoLock } from './auto-lock.js';
+import { loadDeviceSettings, saveDeviceSettings, normalizeDeviceSettings, isSecurityDowngrade, normalizeSharedSettings, OTP_HISTORY_CHOICES } from './settings.js';
+import { expiryStageFor, activeStages } from './expiry.js';
+import { exportableIndex, ocrSummary } from './stats.js';
+import { renderSettings } from './settings-view.js';
+import {
+  deviceFingerprint, validateUserEntry, formatUserEntry, normalizeDevices, touchDevice, removeDevice, renameDevice, revocationSteps
+} from './devices.js';
+import qrcode from './vendor/qrcode.mjs';
 import { writeClipboard, scheduleClipboardClear, normalizeOtpCode, otpClearDelayMs } from './clipboard.js';
 import {
   computeExpiresAt, remainingMs, formatMmSs, validityState, relativeAge, addToHistory, pruneHistory, removeFromHistory, maskCode
@@ -36,6 +47,8 @@ if ('serviceWorker' in navigator) {
 }
 
 let vaultData = { folders: [], files: [], people: [] };
+// État de synchronisation (affiché dans les réglages)
+const syncState = { lastSyncAt: null, lastError: null };
 let activeFolderId = 'all';
 let activePersonId = 'all';
 let activeTypeId = 'all';
@@ -82,6 +95,18 @@ function initBackNavigationGuard() {
   window.history.pushState({ vaultGuard: 'active' }, '');
 
   window.addEventListener('popstate', () => {
+    const devicesModal = document.getElementById('devices-modal');
+    if (devicesModal && !devicesModal.classList.contains('hidden')) {
+      closeDevices();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+    const settingsModal = document.getElementById('settings-modal');
+    if (settingsModal && !settingsModal.classList.contains('hidden')) {
+      closeSettings();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
     const otpHistoryModal = document.getElementById('otp-history-modal');
     if (otpHistoryModal && !otpHistoryModal.classList.contains('hidden')) {
       closeOtpHistory();
@@ -936,7 +961,8 @@ const MAX_OCR_CHARS = 15000;
 const OCR_MAX_BYTES = 40 * 1024 * 1024;
 const MAX_PDF_OCR_PAGES = 5;
 
-async function extractSearchableText(arrayBuffer, mime, fileName, onStatus) {
+async function extractSearchableText(arrayBuffer, mime, fileName, onStatus, opts = {}) {
+  const info = opts.info || {};
   try {
     if (mime.startsWith('text/')) {
       return new TextDecoder().decode(arrayBuffer).replace(/\s+/g, ' ').trim().slice(0, MAX_OCR_CHARS);
@@ -945,38 +971,48 @@ async function extractSearchableText(arrayBuffer, mime, fileName, onStatus) {
     if (mime === 'application/pdf') {
       const pdfjs = await getPdfJs();
       const pdf = await pdfjs.getDocument({ data: new Uint8Array(arrayBuffer.slice(0)) }).promise;
-      const maxPages = Math.min(pdf.numPages, 20);
-      const nativeTexts = [];
+      try {
+        info.pagesTotal = pdf.numPages;
+        const maxPages = Math.min(pdf.numPages, opts.maxNativePages || 20);
+        const nativeTexts = [];
 
-      for (let p = 1; p <= maxPages; p++) {
-        const page = await pdf.getPage(p);
-        const tc = await page.getTextContent();
-        const pageStr = tc.items.map(it => it.str || '').join(' ').replace(/\s+/g, ' ').trim();
-        if (pageStr) nativeTexts.push(pageStr);
+        for (let p = 1; p <= maxPages; p++) {
+          const page = await pdf.getPage(p);
+          const tc = await page.getTextContent();
+          const pageStr = tc.items.map(it => it.str || '').join(' ').replace(/\s+/g, ' ').trim();
+          if (pageStr) nativeTexts.push(pageStr);
+        }
+
+        const combinedNative = nativeTexts.join('\n').trim();
+        if (combinedNative.length >= 25) {
+          info.pagesDone = maxPages;
+          return combinedNative.slice(0, MAX_OCR_CHARS);
+        }
+
+        // PDF scanné (image sans couche texte) -> OCR via Tesseract sur les premières pages
+        const worker = await getOcrWorker(onStatus);
+        const ocrPagesCount = Math.min(pdf.numPages, opts.maxOcrPages || MAX_PDF_OCR_PAGES);
+        const ocrTexts = [];
+
+        for (let p = 1; p <= ocrPagesCount; p++) {
+          if (uiLocked) break;
+          if (onStatus) onStatus(`OCR PDF ${fileName} (page ${p}/${ocrPagesCount})...`);
+          const page = await pdf.getPage(p);
+          const viewport = page.getViewport({ scale: 1.7 });
+          const canvas = document.createElement('canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+          const { data } = await worker.recognize(canvas);
+          canvas.width = 0;
+          canvas.height = 0;
+          if (data?.text) ocrTexts.push(data.text.replace(/\s+/g, ' ').trim());
+          info.pagesDone = p;
+        }
+        return ocrTexts.join('\n').trim().slice(0, MAX_OCR_CHARS);
+      } finally {
+        pdf.destroy();
       }
-
-      const combinedNative = nativeTexts.join('\n').trim();
-      if (combinedNative.length >= 25) {
-        return combinedNative.slice(0, MAX_OCR_CHARS);
-      }
-
-      // PDF scanné (image sans couche texte) -> OCR via Tesseract sur les premières pages
-      const worker = await getOcrWorker(onStatus);
-      const ocrPagesCount = Math.min(pdf.numPages, MAX_PDF_OCR_PAGES);
-      const ocrTexts = [];
-
-      for (let p = 1; p <= ocrPagesCount; p++) {
-        if (onStatus) onStatus(`OCR PDF ${fileName} (page ${p}/${ocrPagesCount})...`);
-        const page = await pdf.getPage(p);
-        const viewport = page.getViewport({ scale: 1.7 });
-        const canvas = document.createElement('canvas');
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-        const { data } = await worker.recognize(canvas);
-        if (data?.text) ocrTexts.push(data.text.replace(/\s+/g, ' ').trim());
-      }
-      return ocrTexts.join('\n').trim().slice(0, MAX_OCR_CHARS);
     }
 
     if (mime.startsWith('image/')) {
@@ -1011,38 +1047,68 @@ function updateOcrIndexButton() {
   }
 }
 
-async function indexMissingOcrFiles() {
+let ocrStatusText = '';
+
+// Type de connexion connu et différent du Wi-Fi / Ethernet (API non disponible partout : inconnu = autorisé)
+function connectionIsKnownNonWifi() {
+  const type = navigator.connection?.type;
+  return Boolean(type) && !['wifi', 'ethernet'].includes(type);
+}
+
+// mode : 'missing' (jamais indexés), 'continue' (jamais indexés + partiels, plus de pages), 'rebuild' (tout réindexer)
+async function runOcrIndexing(mode = 'missing') {
   if (isOcrIndexing) return;
-  const unindexed = vaultData.files.filter(f => isOcrEligible(f) && typeof f.ocrText !== 'string');
-  if (unindexed.length === 0) return;
+  const status = document.getElementById('vault-status');
+  const report = (msg) => { ocrStatusText = msg; if (status && !uiLocked) status.textContent = msg; };
+  if (settings.ocrWifiOnly && connectionIsKnownNonWifi()) {
+    report('Indexation suspendue : « Wi-Fi seulement » est activé et la connexion actuelle n’est pas du Wi-Fi.');
+    return;
+  }
+  const summary = ocrSummary(vaultData.files, isOcrEligible);
+  const partialIds = new Set(summary.partial.map((p) => p.id));
+  let targets = mode === 'rebuild'
+    ? vaultData.files.filter(isOcrEligible)
+    : mode === 'continue'
+      ? vaultData.files.filter((f) => summary.never.includes(f) || partialIds.has(f.id))
+      : summary.never;
+  if (targets.length === 0) {
+    report('Rien à indexer.');
+    return;
+  }
 
   isOcrIndexing = true;
   updateOcrIndexButton();
-  const status = document.getElementById('vault-status');
-
   try {
-    for (let i = 0; i < unindexed.length; i++) {
+    for (let i = 0; i < targets.length; i++) {
       if (uiLocked) break;
-      const f = unindexed[i];
+      const f = targets[i];
       const mime = inferMimeType(f);
-      status.textContent = `Indexation OCR (${i + 1}/${unindexed.length}) : déchiffrement de ${f.name}...`;
+      report(`Indexation OCR (${i + 1}/${targets.length}) : déchiffrement de ${f.name}...`);
       const decBuffer = await downloadDecryptedFile(f.id, f);
+      const info = {};
+      const extra = mode === 'continue' && f.ocrPages
+        ? { maxOcrPages: Math.min(60, f.ocrPages.done + 10), maxNativePages: f.ocrPages.total }
+        : {};
       const text = await extractSearchableText(decBuffer, mime, f.name, (msg) => {
-        status.textContent = `Indexation OCR (${i + 1}/${unindexed.length}) : ${msg}`;
-      });
+        report(`Indexation OCR (${i + 1}/${targets.length}) : ${msg}`);
+      }, { ...extra, info });
       f.ocrText = text || '';
+      if (info.pagesTotal && info.pagesDone < info.pagesTotal) f.ocrPages = { done: info.pagesDone, total: info.pagesTotal };
+      else delete f.ocrPages;
       applyAutoExpiry(f);
       await saveVault();
       renderFiles();
     }
-    if (!uiLocked) status.textContent = '✅ Indexation OCR terminée. Vous pouvez rechercher dans le texte de tous vos fichiers.';
+    report(uiLocked ? '' : '✅ Indexation OCR terminée. Vous pouvez rechercher dans le texte de tous vos fichiers.');
   } catch (err) {
-    if (!uiLocked) status.textContent = 'Erreur OCR : ' + err.message;
+    report(uiLocked ? '' : 'Erreur OCR : ' + err.message);
   } finally {
     isOcrIndexing = false;
     updateOcrIndexButton();
   }
 }
+
+const indexMissingOcrFiles = () => runOcrIndexing('missing');
 
 document.getElementById('btn-ocr-index')?.addEventListener('click', indexMissingOcrFiles);
 
@@ -1105,14 +1171,8 @@ function formatIsoDateFr(iso) {
   return `${d}/${m}/${y}`;
 }
 
-// Paliers de rappel : 30 j, 7 j, 1 j avant, puis le jour même / après expiration
-function expiryStageFor(days) {
-  if (days <= 0) return 0;
-  if (days <= 1) return 1;
-  if (days <= 7) return 7;
-  if (days <= 30) return 30;
-  return null;
-}
+// Paliers de rappel : 30 j, 7 j, 1 j avant (réglables, réglages partagés), puis le jour même / après expiration (toujours actif)
+const currentStages = () => activeStages(vaultData.settings?.reminders);
 
 function describeExpiry(days) {
   if (days < 0) return `a expiré il y a ${-days} jour${-days > 1 ? 's' : ''}`;
@@ -1151,7 +1211,7 @@ async function syncExpirySchedule() {
       const old = previous.items.find(i => i.id === f.id && i.due === f.expiresAt);
       return { id: f.id, due: f.expiresAt, stage: old ? old.stage : 999 };
     });
-  const schedule = { items };
+  const schedule = { items, stages: currentStages() };
   await writeExpirySchedule(schedule);
   return schedule;
 }
@@ -1184,7 +1244,7 @@ async function checkExpiryReminders() {
     let dirty = false;
 
     for (const item of schedule.items) {
-      const stage = expiryStageFor(daysUntil(item.due));
+      const stage = expiryStageFor(daysUntil(item.due), schedule.stages);
       if (stage === null || stage >= item.stage) continue;
       const fileMeta = vaultData.files.find(f => f.id === item.id);
       if (!fileMeta) continue;
@@ -1209,6 +1269,7 @@ async function checkExpiryReminders() {
 async function runAfterUnlockTasks() {
   activateOtpPush();
   showInterruptedUploads();
+  try { await registerCurrentDevice(); } catch (err) { console.warn('Registre des appareils non mis à jour', err); }
   await autoDetectExpiries();
   await checkExpiryReminders();
   await importPendingSharedFiles();
@@ -1698,13 +1759,19 @@ async function loadVault() {
     vaultData = { folders: [], files: raw.map(f => ({ ...f, folderId: null, tags: [] })), people: [] };
   } else {
     vaultData = {
+      ...raw, // conserve les champs inconnus (versions plus récentes)
       folders: raw.folders || [],
       files: (raw.files || []).map(f => ({ ...f, tags: Array.isArray(f.tags) ? f.tags : [] })),
       people: Array.isArray(raw.people) ? raw.people : []
     };
   }
+  // Champs ajoutés après coup : absents = valeurs par défaut
+  vaultData.settings = normalizeSharedSettings(vaultData.settings);
+  vaultData.devices = normalizeDevices(vaultData.devices);
   // Premier chargement : personnes par défaut (enregistrées avec la prochaine sauvegarde de l'index)
   if (vaultData.people.length === 0) vaultData.people = DEFAULT_PEOPLE.map((p) => ({ ...p }));
+  syncState.lastSyncAt = Date.now();
+  syncState.lastError = null;
   renderPeopleBar();
   renderFolders();
   renderFiles();
@@ -1714,7 +1781,14 @@ async function loadVault() {
 async function saveVault() {
   // Évite d'écraser l'index chiffré avec des données vidées par un verrouillage concurrent
   if (!isUnlocked()) throw new Error('Coffre verrouillé');
-  await writeEncryptedJson('index.json.enc', vaultData);
+  try {
+    await writeEncryptedJson('index.json.enc', vaultData);
+    syncState.lastSyncAt = Date.now();
+    syncState.lastError = null;
+  } catch (err) {
+    syncState.lastError = err.message;
+    throw err;
+  }
   try { await syncExpirySchedule(); } catch (_) {}
 }
 
@@ -1870,6 +1944,8 @@ function purgeSensitiveUi() {
   closeOtpModal();
   closeOtpHistory();
   clearOtpHistory();
+  closeDevices();
+  closeSettings();
   closeOpenModal();
   closeViewNoteModal();
   closeEditNoteModal();
@@ -1973,31 +2049,318 @@ window.addEventListener('blur', () => {
 });
 window.addEventListener('focus', () => document.body.classList.remove('focus-blur'));
 
-function initLockSettingsUi() {
-  const select = document.getElementById('auto-lock-select');
-  const blurBox = document.getElementById('blur-on-focus-loss');
-  if (select) {
-    AUTO_LOCK_CHOICES.forEach(({ ms, label }) => {
-      const opt = document.createElement('option');
-      opt.value = String(ms);
-      opt.textContent = label;
-      select.appendChild(opt);
-    });
-    select.value = String(settings.autoLockMs);
-    select.addEventListener('change', () => {
-      Object.assign(settings, saveDeviceSettings(localStorage, { autoLockMs: select.value }));
-      autoLock.keepAlive();
-    });
-  }
-  if (blurBox) {
-    blurBox.checked = settings.blurOnFocusLoss;
-    blurBox.addEventListener('change', () => {
-      Object.assign(settings, saveDeviceSettings(localStorage, { blurOnFocusLoss: blurBox.checked }));
-      if (!blurBox.checked) document.body.classList.remove('focus-blur');
-    });
+// --- RÉGLAGES (écran unique ; réglages par appareil en localStorage, réglages partagés dans l'index chiffré) ---
+const settingsState = { securityMessage: '' };
+const LAST_PUSH_TEST_KEY = 'vault_push_test_v1';
+const GRACE_REAUTH_MS = SYSTEM_PROMPT_GRACE_MS;
+let settingsPoll = null;
+let pushTestWaiter = null;
+let versionCache = { current: null, latest: null, checkedAt: 0 };
+const startupVersion = fetchVersionInfo();
+
+async function fetchVersionInfo() {
+  try {
+    const res = await fetch('./version.json', { cache: 'no-store' });
+    return res.ok ? await res.json() : {};
+  } catch (_) {
+    return {};
   }
 }
-initLockSettingsUi();
+
+async function reauthenticate() {
+  suspendAutoLock(GRACE_REAUTH_MS);
+  await verifySensitiveAction();
+  autoLock.keepAlive();
+}
+
+// Toute baisse de sécurité exige une ré-authentification
+async function setDeviceSetting(key, value) {
+  const candidate = normalizeDeviceSettings({ ...settings, [key]: value })[key];
+  const previous = settings[key];
+  if (candidate === previous) return true;
+  try {
+    if (isSecurityDowngrade(key, previous, candidate)) await reauthenticate();
+  } catch (err) {
+    settingsState.securityMessage = `Modification annulée : ${err.message}`;
+    return false;
+  }
+  Object.assign(settings, saveDeviceSettings(localStorage, { [key]: value }));
+  settingsState.securityMessage = '';
+  if (key === 'blurOnFocusLoss' && !settings.blurOnFocusLoss) document.body.classList.remove('focus-blur');
+  if (key === 'otpHistoryMinutes') renderOtpHistory();
+  autoLock.keepAlive();
+  return true;
+}
+
+async function setSharedSetting(patch) {
+  vaultData.settings = normalizeSharedSettings({ ...vaultData.settings, ...patch });
+  await saveVault();
+}
+
+function loadLastPushTest() {
+  try { return JSON.parse(localStorage.getItem(LAST_PUSH_TEST_KEY)); } catch (_) { return null; }
+}
+
+function recordPushTest(result) {
+  try { localStorage.setItem(LAST_PUSH_TEST_KEY, JSON.stringify({ at: Date.now(), result })); } catch (_) {}
+}
+
+async function getSettingsInfo() {
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  let subscribed = false;
+  if (supported) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration('/vault/');
+      subscribed = Boolean(await reg?.pushManager.getSubscription());
+    } catch (_) { /* statut inconnu */ }
+  }
+  let storage = null;
+  try {
+    const estimate = await navigator.storage?.estimate?.();
+    if (estimate) storage = { usage: estimate.usage || 0, quota: estimate.quota || 0 };
+  } catch (_) { /* indisponible */ }
+  if (!versionCache.current) versionCache.current = await startupVersion;
+  if (!versionCache.latest) await refreshLatestVersion();
+  const { current, latest } = versionCache;
+  return {
+    push: { supported, permission: supported ? Notification.permission : 'unsupported', subscribed },
+    lastPushTest: loadLastPushTest(),
+    storage,
+    uploads: uploadSummary(),
+    sync: { ...syncState },
+    version: current || {},
+    updateAvailable: Boolean(current?.commit && latest?.commit && current.commit !== latest.commit),
+    ocrStatus: isOcrIndexing ? ocrStatusText : ''
+  };
+}
+
+async function refreshLatestVersion() {
+  versionCache.latest = await fetchVersionInfo();
+  versionCache.checkedAt = Date.now();
+}
+
+function downloadJson(name, data) {
+  const url = createBlobUrl(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  suspendAutoLock(20000);
+  a.click();
+  a.remove();
+  setTimeout(() => revokeBlobUrl(url), 4000);
+}
+
+async function showMasterKeyBackup() {
+  try {
+    await reauthenticate();
+    const b64 = await exportRawMasterKeyB64();
+    prompt('Copiez cette Clé Maître pour lier un autre appareil ou la sauvegarder :', b64);
+    settingsState.securityMessage = '';
+  } catch (err) {
+    settingsState.securityMessage = `Clé maître non affichée : ${err.message}`;
+  }
+}
+
+async function runPushTest() {
+  const outcome = new Promise((resolve) => {
+    pushTestWaiter = resolve;
+    setTimeout(() => resolve(false), 8000);
+  });
+  try {
+    await apiCall({ action: 'push-test' });
+    const received = await outcome;
+    recordPushTest(received ? 'reçu sur cet appareil ✓' : 'envoyé, réception non confirmée');
+  } catch (err) {
+    if (/Action inconnue/i.test(err.message)) {
+      // Serveur non mis à jour : test local de l'affichage des notifications
+      try {
+        const reg = await ensureServiceWorkerRegistration();
+        await reg.showNotification('Test des notifications', { body: 'Notification locale (le serveur ne gère pas encore le test complet).', icon: 'icon-192.png' });
+        recordPushTest('notification locale affichée (test serveur indisponible)');
+      } catch (localErr) {
+        recordPushTest(`échec : ${localErr.message}`);
+      }
+    } else {
+      recordPushTest(`échec : ${err.message}`);
+    }
+  } finally {
+    pushTestWaiter = null;
+  }
+}
+
+navigator.serviceWorker?.addEventListener('message', (event) => {
+  if (event.data?.type === 'VAULT_PUSH_TEST_OK') pushTestWaiter?.(true);
+});
+
+const settingsContext = {
+  device: settings,
+  state: settingsState,
+  getShared: () => vaultData.settings || normalizeSharedSettings(),
+  setShared: setSharedSetting,
+  setDevice: setDeviceSetting,
+  getFiles: () => vaultData.files,
+  getInfo: getSettingsInfo,
+  isOcrEligible,
+  typeOf: getItemTypeId,
+  typeMeta: (id) => TYPE_BY_ID[id] || { icon: '📎', label: id },
+  hasLocalPin: hasLocalPinAccount,
+  actions: {
+    openDevices: () => openDevices(),
+    showMasterKey: showMasterKeyBackup,
+    changePin: async () => {
+      try {
+        suspendAutoLock(GRACE_REAUTH_MS);
+        const oldPin = prompt('Code PIN / mot de passe actuel :');
+        if (!oldPin) return;
+        const newPin = prompt('Nouveau code PIN / mot de passe (4 caractères minimum) :');
+        if (!newPin) return;
+        await changeLocalPin(oldPin, newPin);
+        settingsState.securityMessage = 'Code PIN modifié.';
+      } catch (err) {
+        settingsState.securityMessage = `Code PIN inchangé : ${err.message}`;
+      }
+    },
+    activatePush: async () => { await activateOtpPush(); },
+    testPush: runPushTest,
+    ocrContinue: () => { runOcrIndexing('continue'); },
+    ocrRebuild: () => {
+      if (confirm('Reconstruire l’index de recherche ? Tous les documents seront déchiffrés et analysés à nouveau.')) runOcrIndexing('rebuild');
+    },
+    showInterrupted: () => { closeSettings(); showInterruptedUploads(); },
+    syncNow: async () => {
+      try { await loadVault(); } catch (err) { syncState.lastError = err.message; }
+    },
+    checkUpdate: refreshLatestVersion,
+    reload: () => location.reload(),
+    exportIndex: async () => {
+      try {
+        await reauthenticate();
+        downloadJson(`vault-index-${new Date().toISOString().slice(0, 10)}.json`, exportableIndex(vaultData));
+        settingsState.securityMessage = 'Index exporté (sans secrets).';
+      } catch (err) {
+        settingsState.securityMessage = `Export annulé : ${err.message}`;
+      }
+    }
+  }
+};
+
+function renderSettingsNow() {
+  return renderSettings(document.getElementById('settings-body'), settingsContext);
+}
+
+function openSettings() {
+  document.getElementById('settings-modal').classList.remove('hidden');
+  renderSettingsNow();
+  clearInterval(settingsPoll);
+  // Suivi de l'indexation et des envois sans recharger toute la page
+  settingsPoll = setInterval(() => {
+    const open = !document.getElementById('settings-modal').classList.contains('hidden');
+    const modalBusy = document.getElementById('devices-modal') && !document.getElementById('devices-modal').classList.contains('hidden');
+    if (open && !modalBusy && (isOcrIndexing || hasActiveUploads())) renderSettingsNow();
+  }, 2000);
+}
+
+function closeSettings() {
+  clearInterval(settingsPoll);
+  settingsPoll = null;
+  document.getElementById('settings-modal')?.classList.add('hidden');
+  document.getElementById('settings-body')?.replaceChildren();
+  settingsState.securityMessage = '';
+}
+
+document.getElementById('btn-open-settings')?.addEventListener('click', openSettings);
+document.getElementById('btn-close-settings')?.addEventListener('click', closeSettings);
+
+// --- APPAREILS AUTORISÉS ---
+async function registerCurrentDevice() {
+  const current = getCurrentDevice();
+  if (!current || !isUnlocked()) return;
+  const fingerprint = await deviceFingerprint(current.id);
+  vaultData.devices = touchDevice(vaultData.devices, current, fingerprint);
+  await saveVault();
+}
+
+function renderDevices() {
+  const list = document.getElementById('devices-list');
+  if (!list) return;
+  const current = getCurrentDevice();
+  list.replaceChildren();
+  const devices = normalizeDevices(vaultData.devices);
+  if (devices.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'otp-history-empty';
+    empty.textContent = 'Aucun appareil enregistré pour l’instant.';
+    list.appendChild(empty);
+    return;
+  }
+  devices.forEach((device) => {
+    const isCurrent = current?.id === device.id;
+    const item = document.createElement('div');
+    item.className = 'otp-history-item';
+    const head = document.createElement('div');
+    head.className = 'otp-history-head';
+    const name = document.createElement('span');
+    name.textContent = `${device.kind === 'mobile' ? '📱' : '💻'} ${device.name}${isCurrent ? ' (cet appareil)' : ''}`;
+    head.appendChild(name);
+    const meta = document.createElement('div');
+    meta.className = 'otp-history-meta';
+    meta.textContent = `Empreinte ${device.fingerprint || '—'} · dernier accès ${device.lastAccess ? new Date(device.lastAccess).toLocaleString('fr-FR') : 'inconnu'}`;
+    const actions = document.createElement('div');
+    actions.className = 'otp-history-actions';
+    const rename = document.createElement('button');
+    rename.type = 'button';
+    rename.className = 'icon-btn';
+    rename.textContent = 'Renommer';
+    rename.onclick = async () => {
+      suspendAutoLock();
+      const next = prompt('Nom de l’appareil :', device.name);
+      if (!next) return;
+      vaultData.devices = renameDevice(vaultData.devices, device.id, next);
+      await saveVault();
+      renderDevices();
+    };
+    const revoke = document.createElement('button');
+    revoke.type = 'button';
+    revoke.className = 'icon-btn danger';
+    revoke.textContent = 'Révoquer';
+    revoke.disabled = isCurrent;
+    revoke.title = isCurrent ? 'Vous ne pouvez pas révoquer l’appareil que vous utilisez' : '';
+    revoke.onclick = () => revokeDevice(device);
+    actions.append(rename, revoke);
+    item.append(head, meta, actions);
+    list.appendChild(item);
+  });
+}
+
+async function revokeDevice(device) {
+  const result = document.getElementById('devices-revoke-result');
+  if (!confirm(`Révoquer « ${device.name} » (${device.fingerprint || device.id}) ? Cet appareil ne pourra plus déverrouiller le coffre une fois l’entrée retirée de Scaleway.`)) return;
+  try {
+    await reauthenticate();
+    if (device.kind === 'mobile') await deleteDeviceKey(device.id);
+    vaultData.devices = removeDevice(vaultData.devices, device.id);
+    await saveVault();
+    renderDevices();
+    result.textContent = `« ${device.name} » retiré de la liste. ${revocationSteps(device).join(' ')}`;
+  } catch (err) {
+    result.textContent = `Révocation impossible : ${err.message}`;
+  }
+}
+
+function openDevices() {
+  document.getElementById('devices-revoke-result').textContent = '';
+  renderDevices();
+  document.getElementById('devices-modal').classList.remove('hidden');
+}
+
+function closeDevices() {
+  document.getElementById('devices-modal')?.classList.add('hidden');
+  document.getElementById('devices-list')?.replaceChildren();
+  document.getElementById('devices-revoke-result').textContent = '';
+}
+
+document.getElementById('btn-close-devices')?.addEventListener('click', closeDevices);
 
 // --- RECHERCHE ---
 document.getElementById('search-input').oninput = (e) => {
@@ -4176,12 +4539,14 @@ configureUploadQueue({
         newEntry.chunkSize = CHUNK_SIZE;
       }
 
-      if (isOcrEligible(newEntry)) {
+      if (isOcrEligible(newEntry) && vaultData.settings?.ocrOnUpload !== false) {
         status.textContent = `Extraction texte / OCR de ${file.name}...`;
         const mime = inferMimeType(newEntry);
+        const info = {};
         newEntry.ocrText = await extractSearchableText(await file.arrayBuffer(), mime, file.name, (msg) => {
           status.textContent = msg;
-        });
+        }, { info });
+        if (info.pagesTotal && info.pagesDone < info.pagesTotal) newEntry.ocrPages = { done: info.pagesDone, total: info.pagesTotal };
         applyAutoExpiry(newEntry);
       }
       vaultData.files.unshift(newEntry);
@@ -4280,20 +4645,69 @@ document.getElementById('tab-setup-mobile').onclick = () => {
   document.getElementById('panel-setup-pc').classList.add('hidden');
 };
 
+function renderUserEntryQr(json) {
+  const box = document.getElementById('pc-qr');
+  if (!box) return;
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(json);
+    qr.make();
+    // SVG généré localement à partir de modules numériques (aucune donnée saisie n'y est injectée)
+    box.innerHTML = qr.createSvgTag({ scalable: true, margin: 0, cellSize: 4 });
+  } catch (_) {
+    box.textContent = 'QR code indisponible : utilisez le bouton « Copier l’entrée ».';
+  }
+}
+
 document.getElementById('btn-setup-pc-pin').onclick = async () => {
   const status = document.getElementById('setup-status');
   try {
     const masterB64 = document.getElementById('pc-master-key-input').value.trim();
     const pin = document.getElementById('pc-pin-input').value;
-    const userEntry = await setupLocalPinAccess(pin, masterB64);
+    const deviceName = document.getElementById('pc-device-name').value.trim();
+    const userEntry = await setupLocalPinAccess(pin, masterB64, deviceName);
+    document.getElementById('pc-master-key-input').value = '';
+    const json = formatUserEntry(userEntry);
+    const validation = validateUserEntry(userEntry);
 
     document.getElementById('pc-setup-output').classList.remove('hidden');
-    document.getElementById('pc-public-key-json').value = JSON.stringify(userEntry);
-    status.textContent = 'Clé PC générée ! Ajoutez le JSON ci-dessus dans Scaleway puis revenez déverrouiller.';
+    document.getElementById('pc-public-key-json').value = json;
+    document.getElementById('pc-fingerprint').textContent = await deviceFingerprint(userEntry.id);
+    document.getElementById('pc-entry-validation').textContent = validation.ok
+      ? '✔ Forme valide (id, publicKey COSE P-256, counter).'
+      : `✖ Entrée invalide : ${validation.errors.join(' ')}`;
+    renderUserEntryQr(json);
+    document.getElementById('pc-test-result').textContent = '';
+    status.textContent = 'Clé PC générée ! Suivez les 3 étapes ci-dessous (la clé privée et la clé maître ne sont jamais affichées).';
   } catch (e) {
     status.textContent = 'Erreur : ' + e.message;
   }
 };
+
+document.getElementById('btn-copy-user-entry')?.addEventListener('click', async (e) => {
+  const json = document.getElementById('pc-public-key-json').value;
+  const ok = await writeClipboard(json);
+  document.getElementById('pc-entry-validation').textContent = ok ? 'Entrée copiée ✓' : 'Copie impossible : sélectionnez le texte manuellement.';
+  e.currentTarget.blur();
+});
+
+document.getElementById('btn-test-connection')?.addEventListener('click', async () => {
+  const result = document.getElementById('pc-test-result');
+  const pin = document.getElementById('pc-pin-input').value;
+  if (!pin) {
+    result.textContent = 'Saisissez le code PIN choisi à l’étape 3 pour tester.';
+    return;
+  }
+  result.textContent = 'Test en cours…';
+  try {
+    const outcome = await testDeviceConnection(pin);
+    result.textContent = outcome === 'ok'
+      ? '✔ Connexion OK : cet appareil est autorisé. Vous pouvez revenir et déverrouiller.'
+      : '✖ Appareil inconnu : l’entrée n’est pas (encore) dans ALLOWED_USERS_JSON ou la fonction n’est pas redéployée.';
+  } catch (err) {
+    result.textContent = `Test impossible : ${err.message}`;
+  }
+});
 
 document.getElementById('btn-register-passkey').onclick = async () => {
   const status = document.getElementById('setup-status');
@@ -4301,6 +4715,7 @@ document.getElementById('btn-register-passkey').onclick = async () => {
     status.textContent = 'Création de la clé biométrique...';
     const name = document.getElementById('setup-username').value || 'Appareil';
     const userEntry = await registerPasskey(name);
+    try { localStorage.setItem('vault_device_name_v1', name.trim().slice(0, 60)); } catch (_) {}
     document.getElementById('setup-output')?.classList.remove('hidden');
     document.getElementById('public-key-json').value = JSON.stringify(userEntry);
     status.textContent = 'Passkey enregistrée ! Copiez le JSON dans Scaleway.';
@@ -4327,7 +4742,4 @@ document.getElementById('btn-bind-master').onclick = async () => {
   }
 };
 
-document.getElementById('btn-share-key').onclick = async () => {
-  const b64 = await exportRawMasterKeyB64();
-  prompt('Copiez cette Clé Maître pour lier un autre appareil :', b64);
-};
+document.getElementById('btn-share-key').onclick = showMasterKeyBackup;

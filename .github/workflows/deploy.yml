@@ -20,23 +20,23 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    env:
+      MODULES: app.js vault-core.js upload-queue.js auto-lock.js settings.js settings-view.js clipboard.js otp.js expiry.js stats.js devices.js ocr-fields.js organize.js sw.js
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Vérification syntaxique JS
-        env:
-          MODULES: app.js vault-core.js upload-queue.js auto-lock.js settings.js clipboard.js otp.js ocr-fields.js organize.js sw.js
         run: |
           for f in $MODULES; do node --check "$f"; done
 
       - name: Préparer l'artefact statique (sans backend)
-        env:
-          MODULES: app.js vault-core.js upload-queue.js auto-lock.js settings.js clipboard.js otp.js ocr-fields.js organize.js sw.js
         run: |
           mkdir -p _site
           cp index.html $MODULES manifest.json icon-*.png _site/
+          cp -r vendor _site/
           if [ -d "icons" ]; then cp -r icons _site/; fi
+          printf '{"commit":"%s","builtAt":"%s"}\n' "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > _site/version.json
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

@@ -64,3 +64,30 @@ export function saveDeviceSettings(storage, patch) {
   try { storage.setItem(SETTINGS_KEY, JSON.stringify({ ...existing, ...normalized })); } catch (_) {}
   return normalized;
 }
+
+// Toute baisse de niveau de sécurité exige une ré-authentification
+export function isSecurityDowngrade(key, oldValue, newValue) {
+  switch (key) {
+    // Pour ces réglages, une valeur plus grande est moins sûre (0 = « dès l'arrière-plan » / « pas d'historique » : le plus strict)
+    case 'autoLockMs':
+    case 'clipboardClearMs':
+    case 'remaskMs':
+    case 'otpHistoryMinutes': return Number(newValue) > Number(oldValue);
+    case 'blurOnFocusLoss': return oldValue === true && newValue === false;
+    default: return false;
+  }
+}
+
+// --- Réglages partagés (stockés dans l'index chiffré : vaultData.settings) ---
+export const SHARED_VERSION = 1;
+
+export function normalizeSharedSettings(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const r = source.reminders && typeof source.reminders === 'object' ? source.reminders : {};
+  return {
+    ...source,
+    version: SHARED_VERSION,
+    reminders: { d30: r.d30 !== false, d7: r.d7 !== false, d1: r.d1 !== false },
+    ocrOnUpload: source.ocrOnUpload !== false
+  };
+}

@@ -127,7 +127,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'login',
     group: 'identifiants',
-    category: 'Identifiants • Compte & Mot de passe',
+    category: 'Identifiants',
     label: '🔑 Identifiant / Mot de passe',
     icon: '🔑',
     color: '#0e6472',
@@ -144,7 +144,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'api_key',
     group: 'identifiants',
-    category: 'Identifiants • Clé de récupération / 2FA',
+    category: 'Identifiants',
     label: '🛡️ Clé 2FA / Codes de secours',
     icon: '🛡️',
     color: '#0e6472',
@@ -174,7 +174,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'code_porte',
     group: 'notes',
-    category: 'Note sécurisée • Codes & Digicodes',
+    category: 'Note sécurisée',
     label: '🔢 Digicode / Alarme / Coffre',
     icon: '🔢',
     color: '#3d4852',
@@ -190,7 +190,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'licence',
     group: 'notes',
-    category: 'Note sécurisée • Licence logicielle',
+    category: 'Note sécurisée',
     label: '💿 Clé de licence logicielle',
     icon: '💿',
     color: '#6a3ea1',
@@ -208,7 +208,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'cb',
     group: 'paiement',
-    category: 'Moyen de paiement • Carte bancaire',
+    category: 'Moyen de paiement',
     label: '💳 Carte bancaire',
     icon: '💳',
     color: '#0e6472',
@@ -227,7 +227,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'rib',
     group: 'paiement',
-    category: 'Moyen de paiement • Compte bancaire (IBAN)',
+    category: 'Moyen de paiement',
     label: '🏦 Compte bancaire (RIB / IBAN)',
     icon: '🏦',
     color: '#0e6472',
@@ -248,7 +248,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'perso_contact',
     group: 'perso',
-    category: 'Données personnelles • Coordonnées & État civil',
+    category: 'Données personnelles',
     label: '👤 Profil & Coordonnées',
     icon: '👤',
     color: '#1e5bb8',
@@ -266,7 +266,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'perso_adresse',
     group: 'perso',
-    category: 'Données personnelles • Adresse postale',
+    category: 'Données personnelles',
     label: '🏠 Adresse & Domicile',
     icon: '🏠',
     color: '#1e5bb8',
@@ -285,7 +285,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'mutuelle',
     group: 'perso',
-    category: 'Données personnelles • Santé & Mutuelle',
+    category: 'Données personnelles',
     label: '🩺 Mutuelle & Santé',
     icon: '🩺',
     color: '#1b7f5c',
@@ -305,7 +305,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'cni',
     group: 'identite',
-    category: 'Pièce d’identité • Carte d’identité',
+    category: 'Pièce d’identité',
     label: '🪪 Carte d’identité',
     icon: '🪪',
     color: '#1e5bb8',
@@ -324,7 +324,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'passeport',
     group: 'identite',
-    category: 'Pièce d’identité • Passeport',
+    category: 'Pièce d’identité',
     label: '🛂 Passeport',
     icon: '🛂',
     color: '#1e5bb8',
@@ -344,7 +344,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'secu',
     group: 'identite',
-    category: 'Pièce d’identité • Sécurité sociale',
+    category: 'Pièce d’identité',
     label: '🏥 N° Sécurité sociale',
     icon: '🏥',
     color: '#1b7f5c',
@@ -364,7 +364,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'permis',
     group: 'identite',
-    category: 'Pièce d’identité • Permis de conduire',
+    category: 'Pièce d’identité',
     label: '🚗 Permis de conduire',
     icon: '🚗',
     color: '#6a3ea1',
@@ -384,7 +384,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'impots',
     group: 'identite',
-    category: 'Pièce d’identité • Numéro fiscal',
+    category: 'Pièce d’identité',
     label: '🏛️ Numéro fiscal (Impôts)',
     icon: '🏛️',
     color: '#b86b11',
@@ -404,7 +404,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'wifi',
     group: 'wifi',
-    category: 'Wi-Fi • Réseau sans fil',
+    category: 'Wi-Fi',
     label: '📶 Réseau Wi-Fi',
     icon: '📶',
     color: '#3d4852',
@@ -420,7 +420,7 @@ const NOTE_TEMPLATES = [
   {
     id: 'box_internet',
     group: 'wifi',
-    category: 'Wi-Fi • Box Internet & Routeur',
+    category: 'Wi-Fi',
     label: '🌐 Box Internet / Routeur Admin',
     icon: '🌐',
     color: '#3d4852',
@@ -1003,15 +1003,17 @@ function createItemRow(f, terms) {
   const filledSecretsCount = isNote
     ? (f.secrets || []).filter(s => String(s.value || '').trim() !== '').length
     : 0;
+  const attachCount = isNote && Array.isArray(f.attachments) ? f.attachments.length : 0;
+  const attachMeta = attachCount > 0 ? ` • 📎 ${attachCount}` : '';
   const subMeta = isNote
-    ? `• ${filledSecretsCount > 0 ? `${filledSecretsCount} champ(s)` : 'Note chiffrée'}`
+    ? `• ${filledSecretsCount > 0 ? `${filledSecretsCount} champ(s)` : 'Note chiffrée'}${attachMeta}`
     : `• ${formatFileSize(f.size)}`;
 
   const ocrBadgeHtml = (!isNote && f.ocrText)
     ? `<span class="ocr-badge" title="Texte indexé pour la recherche OCR">🔎 OCR</span>`
     : '';
 
-  const snippetText = (terms.length > 0 && !isNote && f.ocrText)
+  const snippetText = (terms.length > 0 && f.ocrText)
     ? getOcrMatchSnippet(f.ocrText, terms)
     : '';
   const snippetHtml = snippetText
@@ -1058,8 +1060,9 @@ function renderFiles() {
       const tagsStr = (f.tags || []).join(' ');
       const secretText = (f.secrets || []).map(s => `${s.label} ${s.masked === false ? s.value : ''}`).join(' ');
       const noteText = f.kind === 'note' ? (f.content || '') : '';
+      const attachText = (f.attachments || []).map(a => `${a.name || ''} ${a.ocrText || ''}`).join(' ');
       const ocrStr = f.ocrText || '';
-      const haystack = normalizeStr(`${f.name} ${folderName} ${tagsStr} ${secretText} ${noteText} ${ocrStr}`);
+      const haystack = normalizeStr(`${f.name} ${folderName} ${tagsStr} ${secretText} ${noteText} ${attachText} ${ocrStr}`);
       return terms.every(term => haystack.includes(term));
     }
     return true;
@@ -1341,6 +1344,12 @@ async function deleteFileProtected(fileMeta) {
     status.textContent = 'Suppression chiffrée en cours...';
     if (fileMeta.kind !== 'note') {
       await s3Delete(`files/${fileMeta.id}.enc`);
+    } else if (Array.isArray(fileMeta.attachments)) {
+      for (const att of fileMeta.attachments) {
+        if (att?.id) {
+          await s3Delete(`files/${att.id}.enc`).catch(() => {});
+        }
+      }
     }
     vaultData.files = vaultData.files.filter(item => item.id !== fileMeta.id);
     await saveVault();
@@ -1553,6 +1562,90 @@ function openViewNoteModal(noteItem) {
     }
   }
 
+  const attachmentsContainer = document.getElementById('view-note-attachments');
+  if (attachmentsContainer) {
+    attachmentsContainer.innerHTML = '';
+    const attachments = Array.isArray(noteItem.attachments) ? noteItem.attachments : [];
+    if (attachments.length > 0) {
+      attachmentsContainer.classList.remove('hidden');
+      const titleDiv = document.createElement('div');
+      titleDiv.className = 'note-attachments-title';
+      titleDiv.textContent = `📎 Pièces jointes (${attachments.length})`;
+      attachmentsContainer.appendChild(titleDiv);
+
+      attachments.forEach((att) => {
+        const mime = inferMimeType(att);
+        const row = document.createElement('div');
+        row.className = 'note-attachment-row';
+
+        const info = document.createElement('div');
+        info.className = 'note-attachment-info';
+        info.title = 'Cliquer pour visualiser dans l’application';
+        info.innerHTML = `
+          <span style="font-size:17px;">${getFileIcon(mime)}</span>
+          <span class="note-attachment-name">${escapeHtml(att.name)}</span>
+          <span class="note-attachment-size">(${formatFileSize(att.size)})</span>
+        `;
+
+        const viewAttachment = async () => {
+          const status = document.getElementById('vault-status');
+          try {
+            status.textContent = `Déchiffrement de ${att.name}...`;
+            const decBuffer = await downloadDecryptedFile(att.id);
+            const blob = new Blob([decBuffer], { type: mime });
+            if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
+            currentPreviewUrl = URL.createObjectURL(blob);
+            status.textContent = '';
+            await openFileViewer(att, mime, decBuffer);
+          } catch (err) {
+            status.textContent = 'Erreur : ' + err.message;
+          }
+        };
+
+        info.onclick = viewAttachment;
+
+        const actions = document.createElement('div');
+        actions.className = 'note-attachment-actions';
+
+        const btnView = document.createElement('button');
+        btnView.className = 'icon-btn';
+        btnView.textContent = '👁️';
+        btnView.title = 'Visualiser';
+        btnView.onclick = viewAttachment;
+
+        const btnDl = document.createElement('button');
+        btnDl.className = 'icon-btn';
+        btnDl.textContent = '⬇️';
+        btnDl.title = 'Télécharger';
+        btnDl.onclick = async () => {
+          const status = document.getElementById('vault-status');
+          try {
+            status.textContent = `Déchiffrement de ${att.name}...`;
+            const decBuffer = await downloadDecryptedFile(att.id);
+            const blob = new Blob([decBuffer], { type: mime });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = att.name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+            status.textContent = '';
+          } catch (err) {
+            status.textContent = 'Erreur : ' + err.message;
+          }
+        };
+
+        actions.append(btnView, btnDl);
+        row.append(info, actions);
+        attachmentsContainer.appendChild(row);
+      });
+    } else {
+      attachmentsContainer.classList.add('hidden');
+    }
+  }
+
   const folderName = vaultData.folders.find(fld => fld.id === noteItem.folderId)?.name || 'Non classé';
   const hasNoteTags = Array.isArray(noteItem.tags) && noteItem.tags.length > 0;
   const noteTagsRowHtml = hasNoteTags
@@ -1593,6 +1686,8 @@ function closeViewNoteModal() {
   document.getElementById('view-note-modal')?.classList.add('hidden');
   const secretsContainer = document.getElementById('view-note-secrets');
   if (secretsContainer) secretsContainer.innerHTML = '';
+  const attachmentsContainer = document.getElementById('view-note-attachments');
+  if (attachmentsContainer) attachmentsContainer.innerHTML = '';
   const bodyEl = document.getElementById('view-note-body');
   if (bodyEl) bodyEl.innerHTML = '';
 }
@@ -1769,6 +1864,80 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
     btnAddRow.onclick = () => addSecretEditorRow(secretsEditor, { label: '', value: '', masked: true, fixed: false });
   }
 
+  // Gestion des pièces jointes sur la note (ex: PDF de RIB, scan CNI...)
+  const keptExistingAttachments = existingNote && Array.isArray(existingNote.attachments)
+    ? existingNote.attachments.map(a => ({ ...a }))
+    : [];
+  const removedAttachmentIds = [];
+  const pendingFilesToUpload = [];
+
+  const attachmentsEditor = document.getElementById('note-attachments-editor');
+  const attachInput = document.getElementById('note-attachment-input');
+  const btnAttachFile = document.getElementById('btn-attach-note-file');
+
+  const renderAttachmentsEditor = () => {
+    if (!attachmentsEditor) return;
+    attachmentsEditor.innerHTML = '';
+
+    keptExistingAttachments.forEach((att, idx) => {
+      const row = document.createElement('div');
+      row.className = 'note-attachment-row';
+      row.innerHTML = `
+        <div class="note-attachment-info" style="cursor:default;">
+          <span>${getFileIcon(inferMimeType(att))}</span>
+          <span class="note-attachment-name">${escapeHtml(att.name)}</span>
+          <span class="note-attachment-size">(${formatFileSize(att.size)})</span>
+        </div>
+      `;
+      const btnRem = document.createElement('button');
+      btnRem.type = 'button';
+      btnRem.className = 'icon-btn danger';
+      btnRem.textContent = '✕';
+      btnRem.title = 'Retirer cette pièce jointe';
+      btnRem.onclick = () => {
+        if (att.id) removedAttachmentIds.push(att.id);
+        keptExistingAttachments.splice(idx, 1);
+        renderAttachmentsEditor();
+      };
+      row.appendChild(btnRem);
+      attachmentsEditor.appendChild(row);
+    });
+
+    pendingFilesToUpload.forEach((fileObj, idx) => {
+      const row = document.createElement('div');
+      row.className = 'note-attachment-row';
+      row.innerHTML = `
+        <div class="note-attachment-info" style="cursor:default;">
+          <span>${getFileIcon(inferMimeType(fileObj))}</span>
+          <span class="note-attachment-name">${escapeHtml(fileObj.name)}</span>
+          <span class="note-attachment-size">(${formatFileSize(fileObj.size)} • à chiffrer)</span>
+        </div>
+      `;
+      const btnRem = document.createElement('button');
+      btnRem.type = 'button';
+      btnRem.className = 'icon-btn danger';
+      btnRem.textContent = '✕';
+      btnRem.title = 'Annuler cet ajout';
+      btnRem.onclick = () => {
+        pendingFilesToUpload.splice(idx, 1);
+        renderAttachmentsEditor();
+      };
+      row.appendChild(btnRem);
+      attachmentsEditor.appendChild(row);
+    });
+  };
+  renderAttachmentsEditor();
+
+  if (btnAttachFile && attachInput) {
+    btnAttachFile.onclick = () => attachInput.click();
+    attachInput.onchange = (e) => {
+      const selected = Array.from(e.target.files || []);
+      selected.forEach(f => pendingFilesToUpload.push(f));
+      attachInput.value = '';
+      renderAttachmentsEditor();
+    };
+  }
+
   const btnSave = document.getElementById('btn-save-note');
   if (btnSave) {
     btnSave.onclick = async () => {
@@ -1804,6 +1973,41 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
       const status = document.getElementById('vault-status');
       try {
         closeEditNoteModal();
+
+        // Supprimer sur S3 les pièces jointes retirées
+        for (const remId of removedAttachmentIds) {
+          await s3Delete(`files/${remId}.enc`).catch(() => {});
+        }
+
+        // Chiffrer et téléverser les nouvelles pièces jointes
+        const uploadedAttachments = [];
+        for (let i = 0; i < pendingFilesToUpload.length; i++) {
+          const fileObj = pendingFilesToUpload[i];
+          status.textContent = `Chiffrement pièce jointe (${i + 1}/${pendingFilesToUpload.length}) : ${fileObj.name}...`;
+          const buf = await fileObj.arrayBuffer();
+          const attId = crypto.randomUUID();
+          await uploadEncryptedFile(attId, buf);
+
+          const attMeta = {
+            id: attId,
+            name: fileObj.name,
+            type: fileObj.type,
+            size: fileObj.size,
+            date: dateStr
+          };
+
+          if (isOcrEligible(attMeta)) {
+            const mime = inferMimeType(attMeta);
+            attMeta.ocrText = await extractSearchableText(buf, mime, fileObj.name, (msg) => {
+              status.textContent = msg;
+            });
+          }
+
+          uploadedAttachments.push(attMeta);
+        }
+
+        const finalAttachments = [...keptExistingAttachments, ...uploadedAttachments];
+
         status.textContent = 'Chiffrement et sauvegarde de la fiche...';
         if (existingNote) {
           existingNote.name = title;
@@ -1812,6 +2016,7 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
           existingNote.folderId = folderId;
           existingNote.tags = tags;
           existingNote.secrets = secrets;
+          existingNote.attachments = finalAttachments;
           existingNote.content = content;
           existingNote.date = dateStr;
         } else {
@@ -1824,6 +2029,7 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
             folderId,
             tags,
             secrets,
+            attachments: finalAttachments,
             content,
             date: dateStr
           });

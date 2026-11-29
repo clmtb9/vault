@@ -383,6 +383,33 @@
     .add-submenu-item:hover { background: var(--surface-hover); color: var(--text); }
     .add-chevron { font-size: 11px; color: var(--text-muted); transition: transform 0.15s; }
     .add-menu-group.open .add-chevron { transform: rotate(90deg); }
+
+    /* Pièces jointes aux notes / fiches (ex: RIB PDF, scan CNI...) */
+    .note-attachments-card {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
+      padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .note-attachments-title {
+      font-size: 11px; font-weight: 600; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .note-attachment-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
+      padding: 8px 10px;
+    }
+    .note-attachment-info {
+      display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; cursor: pointer;
+    }
+    .note-attachment-name {
+      font-size: 13px; font-weight: 500; word-break: break-word; overflow-wrap: anywhere;
+    }
+    .note-attachment-size {
+      font-size: 11px; color: var(--text-muted); white-space: nowrap;
+    }
+    .note-attachment-actions {
+      display: flex; align-items: center; gap: 4px; flex-shrink: 0;
+    }
     .markdown-body {
       position: relative;
       font-size: 14px; line-height: 1.6; color: var(--text);
@@ -597,6 +624,7 @@
 
       <div id="view-note-banner" class="dl-banner"></div>
       <div id="view-note-secrets" class="dl-fields-card hidden"></div>
+      <div id="view-note-attachments" class="note-attachments-card hidden"></div>
       <div id="view-note-body" class="markdown-body hidden"></div>
       <div id="view-note-details" class="details-grid"></div>
 
@@ -640,6 +668,15 @@
           <button type="button" id="btn-add-secret-row" style="padding:4px 10px; font-size:12px;">+ Ajouter un champ</button>
         </div>
         <div id="note-secrets-editor" class="secrets-list"></div>
+      </div>
+
+      <div style="margin-bottom: 12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <label style="font-size:12px; color:var(--text-muted);">Pièces jointes (ex: RIB PDF, scan CNI, justificatif...)</label>
+          <button type="button" id="btn-attach-note-file" style="padding:4px 10px; font-size:12px;">📎 Joindre un fichier</button>
+        </div>
+        <input id="note-attachment-input" type="file" multiple class="hidden" />
+        <div id="note-attachments-editor" class="secrets-list"></div>
       </div>
 
       <label style="font-size:12px; color:var(--text-muted);">Note / Informations complémentaires</label>

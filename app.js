@@ -26,6 +26,174 @@ let activeTag = null;
 let searchQuery = '';
 let currentPreviewUrl = null;
 let pdfJsLib = null;
+let tesseractLib = null;
+let tesseractWorkerPromise = null;
+let isOcrIndexing = false;
+
+// Modèles pré-formatés de notes sécurisées (Sécurité sociale, CNI, CB, Passeport, RIB, Impôts, Mutuelle, Permis, Wi-Fi, Compte)
+const NOTE_TEMPLATES = [
+  {
+    id: 'libre',
+    label: '🗒️ Note libre',
+    icon: '🗒️',
+    title: '',
+    tags: '',
+    fields: [{ label: '', value: '', masked: true }],
+    content: ''
+  },
+  {
+    id: 'secu',
+    label: '🏥 Sécurité Sociale',
+    icon: '🏥',
+    title: 'Sécurité Sociale / Carte Vitale',
+    tags: 'sante, secu, administratif',
+    fields: [
+      { label: 'N° Sécurité Sociale (NIR)', value: '', masked: false },
+      { label: 'Clé (2 chiffres)', value: '', masked: false },
+      { label: 'Caisse (CPAM / Régime)', value: '', masked: false },
+      { label: 'Mot de passe Ameli', value: '', masked: true },
+      { label: 'N° Carte Vitale', value: '', masked: false }
+    ],
+    content: '### Informations complémentaires\n- **Médecin traitant** : \n- **Centre de rattachement** : '
+  },
+  {
+    id: 'cni',
+    label: '🪪 Carte d’identité',
+    icon: '🪪',
+    title: 'Carte Nationale d’Identité (CNI)',
+    tags: 'identite, cni, officiel',
+    fields: [
+      { label: 'N° de carte (CNI)', value: '', masked: false },
+      { label: 'Nom & Prénom(s)', value: '', masked: false },
+      { label: 'Date & Lieu de naissance', value: '', masked: false },
+      { label: 'Date de délivrance', value: '', masked: false },
+      { label: 'Date d’expiration', value: '', masked: false },
+      { label: 'Autorité de délivrance', value: '', masked: false }
+    ],
+    content: ''
+  },
+  {
+    id: 'passeport',
+    label: '🛂 Passeport',
+    icon: '🛂',
+    title: 'Passeport',
+    tags: 'identite, passeport, voyage',
+    fields: [
+      { label: 'N° de Passeport', value: '', masked: false },
+      { label: 'Titulaire', value: '', masked: false },
+      { label: 'Nationalité', value: 'Française', masked: false },
+      { label: 'Date de délivrance', value: '', masked: false },
+      { label: 'Date d’expiration', value: '', masked: false },
+      { label: 'Autorité de délivrance', value: '', masked: false }
+    ],
+    content: ''
+  },
+  {
+    id: 'cb',
+    label: '💳 Carte Bancaire',
+    icon: '💳',
+    title: 'Carte Bancaire',
+    tags: 'banque, cb, paiement',
+    fields: [
+      { label: 'Numéro de carte (16 chiffres)', value: '', masked: true },
+      { label: 'Date d’expiration (MM/AA)', value: '', masked: false },
+      { label: 'Cryptogramme (CVV)', value: '', masked: true },
+      { label: 'Code PIN', value: '', masked: true },
+      { label: 'Titulaire / Banque', value: '', masked: false },
+      { label: 'N° Opposition urgence', value: '0 892 705 705', masked: false }
+    ],
+    content: ''
+  },
+  {
+    id: 'rib',
+    label: '🏦 RIB / IBAN',
+    icon: '🏦',
+    title: 'RIB / Coordonnées Bancaires',
+    tags: 'banque, rib, iban',
+    fields: [
+      { label: 'IBAN', value: '', masked: false },
+      { label: 'BIC / SWIFT', value: '', masked: false },
+      { label: 'Titulaire du compte', value: '', masked: false },
+      { label: 'Banque / Domiciliation', value: '', masked: false },
+      { label: 'Identifiant client banque', value: '', masked: false },
+      { label: 'Code secret espace client', value: '', masked: true }
+    ],
+    content: ''
+  },
+  {
+    id: 'impots',
+    label: '🏛️ Impôts / Fiscal',
+    icon: '🏛️',
+    title: 'Impôts (impots.gouv.fr)',
+    tags: 'impots, fiscal, administratif',
+    fields: [
+      { label: 'Numéro fiscal (13 chiffres)', value: '', masked: false },
+      { label: 'Mot de passe impots.gouv', value: '', masked: true },
+      { label: 'N° d’accès en ligne (7 chiffres)', value: '', masked: false },
+      { label: 'Revenu Fiscal de Référence (RFR)', value: '', masked: false }
+    ],
+    content: ''
+  },
+  {
+    id: 'permis',
+    label: '🚗 Permis de conduire',
+    icon: '🚗',
+    title: 'Permis de conduire',
+    tags: 'identite, permis, auto',
+    fields: [
+      { label: 'N° de dossier (NEPH / 12 chiffres)', value: '', masked: false },
+      { label: 'N° de titre', value: '', masked: false },
+      { label: 'Catégories (ex: B, A2)', value: 'B', masked: false },
+      { label: 'Date de délivrance', value: '', masked: false },
+      { label: 'Date de fin de validité', value: '', masked: false },
+      { label: 'Code confidentiel Télépoints', value: '', masked: true }
+    ],
+    content: ''
+  },
+  {
+    id: 'mutuelle',
+    label: '🩺 Mutuelle Santé',
+    icon: '🩺',
+    title: 'Mutuelle / Complémentaire Santé',
+    tags: 'sante, mutuelle',
+    fields: [
+      { label: 'Organisme Mutuelle', value: '', masked: false },
+      { label: 'N° Adhérent / Contrat', value: '', masked: false },
+      { label: 'N° AMC (Tiers payant)', value: '', masked: false },
+      { label: 'Code télétransmission', value: '', masked: false },
+      { label: 'Mot de passe espace client', value: '', masked: true }
+    ],
+    content: ''
+  },
+  {
+    id: 'wifi',
+    label: '📶 Wi-Fi / Box',
+    icon: '📶',
+    title: 'Accès Wi-Fi & Box Internet',
+    tags: 'wifi, maison, reseau',
+    fields: [
+      { label: 'Nom du réseau (SSID)', value: '', masked: false },
+      { label: 'Clé / Mot de passe Wi-Fi', value: '', masked: true },
+      { label: 'Mot de passe Admin Box (192.168.1.1)', value: '', masked: true },
+      { label: 'Opérateur / N° Ligne', value: '', masked: false }
+    ],
+    content: ''
+  },
+  {
+    id: 'login',
+    label: '🔑 Mot de passe / Clé',
+    icon: '🔑',
+    title: 'Accès & Codes de récupération',
+    tags: 'compte, secret',
+    fields: [
+      { label: 'Site ou Service', value: '', masked: false },
+      { label: 'Identifiant / E-mail', value: '', masked: false },
+      { label: 'Mot de passe', value: '', masked: true },
+      { label: 'Clé 2FA / Code de secours', value: '', masked: true }
+    ],
+    content: ''
+  }
+];
 
 // Initialisation de l'écran de connexion selon l'appareil (PC avec PIN vs Mobile)
 function refreshLoginMode() {
@@ -51,6 +219,133 @@ async function getPdfJs() {
   }
   return pdfJsLib;
 }
+
+async function getOcrWorker(onStatus) {
+  if (!tesseractWorkerPromise) {
+    tesseractWorkerPromise = (async () => {
+      if (onStatus) onStatus('Initialisation du moteur OCR (français/anglais)...');
+      if (!tesseractLib) {
+        tesseractLib = await import('https://esm.sh/tesseract.js@5.1.0');
+      }
+      const createWorker = tesseractLib.createWorker || tesseractLib.default?.createWorker;
+      return await createWorker(['fra', 'eng']);
+    })().catch((err) => {
+      tesseractWorkerPromise = null;
+      throw err;
+    });
+  }
+  return tesseractWorkerPromise;
+}
+
+const MAX_OCR_CHARS = 15000;
+const MAX_PDF_OCR_PAGES = 5;
+
+async function extractSearchableText(arrayBuffer, mime, fileName, onStatus) {
+  try {
+    if (mime.startsWith('text/')) {
+      return new TextDecoder().decode(arrayBuffer).replace(/\s+/g, ' ').trim().slice(0, MAX_OCR_CHARS);
+    }
+
+    if (mime === 'application/pdf') {
+      const pdfjs = await getPdfJs();
+      const pdf = await pdfjs.getDocument({ data: new Uint8Array(arrayBuffer.slice(0)) }).promise;
+      const maxPages = Math.min(pdf.numPages, 20);
+      const nativeTexts = [];
+
+      for (let p = 1; p <= maxPages; p++) {
+        const page = await pdf.getPage(p);
+        const tc = await page.getTextContent();
+        const pageStr = tc.items.map(it => it.str || '').join(' ').replace(/\s+/g, ' ').trim();
+        if (pageStr) nativeTexts.push(pageStr);
+      }
+
+      const combinedNative = nativeTexts.join('\n').trim();
+      if (combinedNative.length >= 25) {
+        return combinedNative.slice(0, MAX_OCR_CHARS);
+      }
+
+      // PDF scanné (image sans couche texte) -> OCR via Tesseract sur les premières pages
+      const worker = await getOcrWorker(onStatus);
+      const ocrPagesCount = Math.min(pdf.numPages, MAX_PDF_OCR_PAGES);
+      const ocrTexts = [];
+
+      for (let p = 1; p <= ocrPagesCount; p++) {
+        if (onStatus) onStatus(`OCR PDF ${fileName} (page ${p}/${ocrPagesCount})...`);
+        const page = await pdf.getPage(p);
+        const viewport = page.getViewport({ scale: 1.7 });
+        const canvas = document.createElement('canvas');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        const { data } = await worker.recognize(canvas);
+        if (data?.text) ocrTexts.push(data.text.replace(/\s+/g, ' ').trim());
+      }
+      return ocrTexts.join('\n').trim().slice(0, MAX_OCR_CHARS);
+    }
+
+    if (mime.startsWith('image/')) {
+      if (onStatus) onStatus(`OCR image ${fileName}...`);
+      const worker = await getOcrWorker(onStatus);
+      const blob = new Blob([arrayBuffer], { type: mime });
+      const { data } = await worker.recognize(blob);
+      return (data?.text || '').replace(/\s+/g, ' ').trim().slice(0, MAX_OCR_CHARS);
+    }
+  } catch (err) {
+    console.warn('Extraction OCR ignorée pour', fileName, err);
+  }
+  return '';
+}
+
+function isOcrEligible(fileMeta) {
+  if (fileMeta.kind === 'note') return false;
+  const mime = inferMimeType(fileMeta);
+  return mime === 'application/pdf' || mime.startsWith('image/') || mime.startsWith('text/');
+}
+
+function updateOcrIndexButton() {
+  const btn = document.getElementById('btn-ocr-index');
+  if (!btn) return;
+  const unindexed = vaultData.files.filter(f => isOcrEligible(f) && typeof f.ocrText !== 'string');
+  if (unindexed.length > 0) {
+    btn.classList.remove('hidden');
+    btn.textContent = isOcrIndexing ? '⏳ OCR...' : `🔎 Indexer OCR (${unindexed.length})`;
+  } else {
+    btn.classList.add('hidden');
+  }
+}
+
+async function indexMissingOcrFiles() {
+  if (isOcrIndexing) return;
+  const unindexed = vaultData.files.filter(f => isOcrEligible(f) && typeof f.ocrText !== 'string');
+  if (unindexed.length === 0) return;
+
+  isOcrIndexing = true;
+  updateOcrIndexButton();
+  const status = document.getElementById('vault-status');
+
+  try {
+    for (let i = 0; i < unindexed.length; i++) {
+      const f = unindexed[i];
+      const mime = inferMimeType(f);
+      status.textContent = `Indexation OCR (${i + 1}/${unindexed.length}) : déchiffrement de ${f.name}...`;
+      const decBuffer = await downloadDecryptedFile(f.id);
+      const text = await extractSearchableText(decBuffer, mime, f.name, (msg) => {
+        status.textContent = `Indexation OCR (${i + 1}/${unindexed.length}) : ${msg}`;
+      });
+      f.ocrText = text || '';
+      await saveVault();
+      renderFiles();
+    }
+    status.textContent = '✅ Indexation OCR terminée. Vous pouvez rechercher dans le texte de tous vos fichiers.';
+  } catch (err) {
+    status.textContent = 'Erreur OCR : ' + err.message;
+  } finally {
+    isOcrIndexing = false;
+    updateOcrIndexButton();
+  }
+}
+
+document.getElementById('btn-ocr-index')?.addEventListener('click', indexMissingOcrFiles);
 
 async function openFileViewer(fileMeta, mime, decBuffer) {
   const modal = document.getElementById('file-viewer-modal');
@@ -147,6 +442,7 @@ async function loadVault() {
   renderFolders();
   renderTagsBar();
   renderFiles();
+  updateOcrIndexButton();
 }
 
 async function saveVault() {
@@ -364,12 +660,32 @@ function renderTagsBar() {
 // --- FICHIERS & NOTES CHIFFRÉES ---
 function getFileIcon(mime, item) {
   if (item?.kind === 'note') {
+    if (item.templateId) {
+      const tpl = NOTE_TEMPLATES.find(t => t.id === item.templateId);
+      if (tpl && tpl.icon) return tpl.icon;
+    }
     return (item.secrets && item.secrets.length > 0) ? '🔐' : '🗒️';
   }
   if (mime.startsWith('image/')) return '🖼️';
   if (mime === 'application/pdf') return '📄';
   if (mime.startsWith('text/')) return '📝';
   return '📎';
+}
+
+function getOcrMatchSnippet(text, terms) {
+  if (!text || !terms || terms.length === 0) return '';
+  const normText = normalizeStr(text);
+  for (const term of terms) {
+    const idx = normText.indexOf(term);
+    if (idx !== -1) {
+      const start = Math.max(0, idx - 30);
+      const end = Math.min(text.length, idx + term.length + 55);
+      const prefix = start > 0 ? '…' : '';
+      const suffix = end < text.length ? '…' : '';
+      return `${prefix}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${suffix}`;
+    }
+  }
+  return '';
 }
 
 function renderFiles() {
@@ -391,9 +707,10 @@ function renderFiles() {
     if (terms.length > 0) {
       const folderName = vaultData.folders.find(fld => fld.id === f.folderId)?.name || '';
       const tagsStr = (f.tags || []).join(' ');
-      const secretLabels = (f.secrets || []).map(s => s.label).join(' ');
+      const secretText = (f.secrets || []).map(s => `${s.label} ${s.masked === false ? s.value : ''}`).join(' ');
       const noteText = f.kind === 'note' ? (f.content || '') : '';
-      const haystack = normalizeStr(`${f.name} ${folderName} ${tagsStr} ${secretLabels} ${noteText}`);
+      const ocrStr = f.ocrText || '';
+      const haystack = normalizeStr(`${f.name} ${folderName} ${tagsStr} ${secretText} ${noteText} ${ocrStr}`);
       return terms.every(term => haystack.includes(term));
     }
     return true;
@@ -420,8 +737,19 @@ function renderFiles() {
 
     const tagsHtml = (f.tags || []).map(t => `<span class="tag-chip">#${t}</span>`).join('');
     const subMeta = isNote
-      ? `• ${(f.secrets && f.secrets.length > 0) ? `${f.secrets.length} secret(s)` : 'Note chiffrée'}`
+      ? `• ${(f.secrets && f.secrets.length > 0) ? `${f.secrets.length} champ(s)` : 'Note chiffrée'}`
       : `• ${formatFileSize(f.size)}`;
+
+    const ocrBadgeHtml = (!isNote && f.ocrText)
+      ? `<span class="ocr-badge" title="Texte indexé pour la recherche OCR">🔎 OCR</span>`
+      : '';
+
+    const snippetText = (terms.length > 0 && !isNote && f.ocrText)
+      ? getOcrMatchSnippet(f.ocrText, terms)
+      : '';
+    const snippetHtml = snippetText
+      ? `<div class="ocr-snippet">🔎 « ${escapeHtml(snippetText)} »</div>`
+      : '';
 
     main.innerHTML = `
       <div class="file-badge">${getFileIcon(mime, f)}</div>
@@ -430,9 +758,11 @@ function renderFiles() {
         <div class="file-sub">
           <span>${f.date}</span>
           <span>${subMeta}</span>
+          ${ocrBadgeHtml}
           ${folder ? `<span class="tag-folder">📁 ${folder.name}</span>` : ''}
           ${tagsHtml}
         </div>
+        ${snippetHtml}
       </div>
     `;
 
@@ -914,8 +1244,10 @@ function addSecretEditorRow(container, initial = { label: '', value: '', masked:
 
 function openEditNoteModal(existingNote = null) {
   const isNew = !existingNote;
+  let currentTemplateId = existingNote?.templateId || 'libre';
+
   const heading = document.getElementById('edit-note-heading');
-  if (heading) heading.textContent = isNew ? 'Nouvelle note chiffrée' : 'Modifier la note chiffrée';
+  if (heading) heading.textContent = isNew ? 'Nouvelle fiche / note chiffrée' : 'Modifier la fiche chiffrée';
 
   const titleInput = document.getElementById('note-title-input');
   if (titleInput) titleInput.value = existingNote ? existingNote.name : '';
@@ -953,6 +1285,47 @@ function openEditNoteModal(existingNote = null) {
     }
   }
 
+  const templatesBar = document.getElementById('note-templates-bar');
+  if (templatesBar) {
+    templatesBar.innerHTML = '';
+    NOTE_TEMPLATES.forEach((tpl) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'template-chip' + (currentTemplateId === tpl.id ? ' active' : '');
+      chip.textContent = tpl.label;
+      chip.onclick = () => {
+        currentTemplateId = tpl.id;
+        templatesBar.querySelectorAll('.template-chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+
+        if (titleInput && (!titleInput.value.trim() || NOTE_TEMPLATES.some(t => t.title === titleInput.value.trim()))) {
+          titleInput.value = tpl.title;
+        }
+        if (tagsInput && (!tagsInput.value.trim() || NOTE_TEMPLATES.some(t => t.tags === tagsInput.value.trim()))) {
+          tagsInput.value = tpl.tags;
+        }
+        if (contentInput && !contentInput.value.trim() && tpl.content) {
+          contentInput.value = tpl.content;
+        }
+        if (secretsEditor) {
+          const existingValues = new Map();
+          secretsEditor.querySelectorAll('.secret-edit-row').forEach((r) => {
+            const ins = r.querySelectorAll('input');
+            const lbl = ins[0]?.value.trim();
+            const val = ins[1]?.value;
+            if (lbl && val) existingValues.set(lbl.toLowerCase(), val);
+          });
+          secretsEditor.innerHTML = '';
+          tpl.fields.forEach((f) => {
+            const preservedVal = existingValues.get((f.label || '').toLowerCase()) || f.value || '';
+            addSecretEditorRow(secretsEditor, { label: f.label, value: preservedVal, masked: f.masked });
+          });
+        }
+      };
+      templatesBar.appendChild(chip);
+    });
+  }
+
   const btnAddRow = document.getElementById('btn-add-secret-row');
   if (btnAddRow && secretsEditor) {
     btnAddRow.onclick = () => addSecretEditorRow(secretsEditor, { label: '', value: '', masked: true });
@@ -963,7 +1336,7 @@ function openEditNoteModal(existingNote = null) {
     btnSave.onclick = async () => {
       const title = titleInput?.value.trim();
       if (!title) {
-        alert('Veuillez donner un titre à cette note.');
+        alert('Veuillez donner un titre à cette fiche.');
         titleInput?.focus();
         return;
       }
@@ -976,7 +1349,7 @@ function openEditNoteModal(existingNote = null) {
         const maskBtn = row.querySelector('button[data-masked]');
         const masked = maskBtn ? maskBtn.dataset.masked === 'true' : true;
         if (label || value) {
-          secrets.push({ label: label || 'Secret', value, masked });
+          secrets.push({ label: label || 'Champ', value, masked });
         }
       });
 
@@ -988,9 +1361,10 @@ function openEditNoteModal(existingNote = null) {
       const status = document.getElementById('vault-status');
       try {
         closeEditNoteModal();
-        status.textContent = 'Chiffrement et sauvegarde de la note...';
+        status.textContent = 'Chiffrement et sauvegarde de la fiche...';
         if (existingNote) {
           existingNote.name = title;
+          existingNote.templateId = currentTemplateId;
           existingNote.folderId = folderId;
           existingNote.tags = tags;
           existingNote.secrets = secrets;
@@ -1000,6 +1374,7 @@ function openEditNoteModal(existingNote = null) {
           vaultData.files.unshift({
             id: crypto.randomUUID(),
             kind: 'note',
+            templateId: currentTemplateId,
             name: title,
             folderId,
             tags,
@@ -1044,9 +1419,8 @@ document.getElementById('file-input').onchange = async (e) => {
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      status.textContent = files.length > 1
-        ? `Chiffrement (${i + 1}/${files.length}) : ${file.name}...`
-        : `Chiffrement de ${file.name}...`;
+      const prefix = files.length > 1 ? `(${i + 1}/${files.length}) ` : '';
+      status.textContent = `${prefix}Chiffrement de ${file.name}...`;
 
       const buffer = await file.arrayBuffer();
       const fileId = crypto.randomUUID();
@@ -1062,6 +1436,14 @@ document.getElementById('file-input').onchange = async (e) => {
         date: dateStr
       };
 
+      if (isOcrEligible(newEntry)) {
+        status.textContent = `${prefix}Extraction texte / OCR de ${file.name}...`;
+        const mime = inferMimeType(newEntry);
+        newEntry.ocrText = await extractSearchableText(buffer, mime, file.name, (msg) => {
+          status.textContent = `${prefix}${msg}`;
+        });
+      }
+
       vaultData.files.unshift(newEntry);
       addedEntries.push(newEntry);
     }
@@ -1070,6 +1452,7 @@ document.getElementById('file-input').onchange = async (e) => {
     await saveVault();
     renderTagsBar();
     renderFiles();
+    updateOcrIndexButton();
     status.textContent = '';
     e.target.value = '';
 

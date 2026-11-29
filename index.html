@@ -293,6 +293,28 @@
       border: 1px solid var(--border); padding: 1px 5px; border-radius: 5px;
     }
     .markdown-body ul { margin: 4px 0 8px 18px; padding: 0; }
+    .ocr-snippet {
+      font-size: 11px; color: var(--text-muted); margin-top: 4px;
+      background: var(--bg); border-left: 2px solid var(--accent);
+      padding: 2px 8px; border-radius: 0 4px 4px 0;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .ocr-badge {
+      font-size: 10px; padding: 1px 6px; border-radius: 4px;
+      background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-muted);
+    }
+    .template-chips {
+      display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px;
+    }
+    .template-chip {
+      font-size: 12px; padding: 5px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+      cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    }
+    .template-chip:hover { background: var(--surface-hover); }
+    .template-chip.active {
+      background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 500;
+    }
   </style>
 </head>
 <body>
@@ -381,6 +403,7 @@
           <span id="file-count" style="font-size:12px; color:var(--text-muted); background:var(--surface); border:1px solid var(--border); padding:2px 8px; border-radius:999px;">0</span>
         </div>
         <div class="topbar-actions">
+          <button id="btn-ocr-index" class="icon-btn hidden" title="Indexer le texte (OCR) des documents non analysés">🔎 Indexer OCR</button>
           <button id="btn-share-key" class="icon-btn" title="Partager la Clé Maître">🔑</button>
           <button id="btn-lock-manual" class="icon-btn" title="Verrouiller maintenant">🔒 Verrouiller</button>
         </div>
@@ -389,7 +412,7 @@
       <div class="toolbar">
         <div class="search-wrapper">
           <span class="search-icon">🔍</span>
-          <input id="search-input" type="search" placeholder="Nom, dossier ou #tag..." autocomplete="off" />
+          <input id="search-input" type="search" placeholder="Nom, dossier, #tag ou texte dans les fichiers (OCR)..." autocomplete="off" />
         </div>
         <button id="btn-add-note" title="Créer une note chiffrée ou enregistrer un secret">+ Note</button>
         <button id="btn-add-file" class="primary">+ Fichier(s)</button>
@@ -473,14 +496,17 @@
 
   <!-- MODALE 4 : CRÉER / MODIFIER UNE NOTE CHIFFRÉE & SECRETS -->
   <div id="edit-note-modal" class="modal-backdrop hidden">
-    <div class="modal" style="max-width: 520px;">
+    <div class="modal" style="max-width: 540px;">
       <div class="modal-header">
         <h2 id="edit-note-heading" style="margin:0;">Nouvelle note chiffrée</h2>
         <button id="btn-close-edit-note" class="icon-btn">✕</button>
       </div>
 
-      <label style="font-size:12px; color:var(--text-muted);">Titre (ex: Carte bancaire, Accès Wi-Fi, Clé SSH...)</label>
-      <input id="note-title-input" type="text" placeholder="Titre de la note..." style="margin: 4px 0 12px;" />
+      <label style="font-size:12px; color:var(--text-muted);">Modèle pré-formaté (cliquez pour pré-remplir les champs)</label>
+      <div id="note-templates-bar" class="template-chips"></div>
+
+      <label style="font-size:12px; color:var(--text-muted);">Titre</label>
+      <input id="note-title-input" type="text" placeholder="Titre de la fiche..." style="margin: 4px 0 12px;" />
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:12px;">
         <div>

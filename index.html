@@ -538,6 +538,10 @@
       <div class="modal-actions" style="flex-direction: row;">
         <button id="btn-action-open-app" class="primary full-width">Ouvrir</button>
         <button id="btn-action-download" class="icon-btn" title="Télécharger" aria-label="Télécharger">⬇️</button>
+        <button id="btn-action-edit-file" class="icon-btn" title="Modifier nom, dossier ou tags" aria-label="Modifier">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+        </button>
+        <button id="btn-action-delete-file" class="icon-btn danger" title="Supprimer" aria-label="Supprimer">🗑️</button>
       </div>
     </div>
   </div>
@@ -585,11 +589,11 @@
       <div id="view-note-body" class="markdown-body hidden"></div>
       <div id="view-note-details" class="details-grid"></div>
 
-      <div class="modal-actions">
-        <button id="btn-edit-from-view-note" class="primary full-width">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
-          <span>Modifier</span>
+      <div class="modal-actions" style="flex-direction: row; justify-content: flex-end;">
+        <button id="btn-edit-from-view-note" class="icon-btn" title="Modifier la fiche" aria-label="Modifier">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
         </button>
+        <button id="btn-delete-from-view-note" class="icon-btn danger" title="Supprimer la fiche" aria-label="Supprimer">🗑️</button>
       </div>
     </div>
   </div>

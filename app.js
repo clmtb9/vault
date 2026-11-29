@@ -977,23 +977,7 @@ function renderFiles() {
       </div>
     `;
 
-    const actions = document.createElement('div');
-    actions.className = 'file-actions';
-
-    const btnEdit = document.createElement('button');
-    btnEdit.className = 'icon-btn';
-    btnEdit.innerHTML = ICON_EDIT_SVG;
-    btnEdit.title = isNote ? 'Modifier la note / les secrets' : 'Modifier nom, dossier ou tags';
-    btnEdit.onclick = () => isNote ? openEditNoteModal(f) : openEditFileModal(f, false);
-
-    const btnDel = document.createElement('button');
-    btnDel.className = 'icon-btn danger';
-    btnDel.textContent = '🗑️';
-    btnDel.title = 'Supprimer';
-    btnDel.onclick = () => deleteFileProtected(f);
-
-    actions.append(btnEdit, btnDel);
-    row.append(main, actions);
+    row.appendChild(main);
     list.appendChild(row);
   });
 }
@@ -1107,6 +1091,22 @@ async function openDocumentModal(fileMeta) {
         document.body.appendChild(a);
         a.click();
         a.remove();
+      };
+    }
+
+    const btnEditFile = document.getElementById('btn-action-edit-file');
+    if (btnEditFile) {
+      btnEditFile.onclick = () => {
+        closeOpenModal();
+        openEditFileModal(fileMeta, false);
+      };
+    }
+
+    const btnDeleteFile = document.getElementById('btn-action-delete-file');
+    if (btnDeleteFile) {
+      btnDeleteFile.onclick = async () => {
+        closeOpenModal();
+        await deleteFileProtected(fileMeta);
       };
     }
 
@@ -1458,6 +1458,14 @@ function openViewNoteModal(noteItem) {
     btnEdit.onclick = () => {
       closeViewNoteModal();
       openEditNoteModal(noteItem);
+    };
+  }
+
+  const btnDelete = document.getElementById('btn-delete-from-view-note');
+  if (btnDelete) {
+    btnDelete.onclick = async () => {
+      closeViewNoteModal();
+      await deleteFileProtected(noteItem);
     };
   }
 

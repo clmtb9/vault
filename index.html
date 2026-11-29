@@ -437,6 +437,29 @@
     @keyframes vault-spin {
       to { transform: rotate(360deg); }
     }
+
+    /* Barre flottante de copie rapide type notification Dashlane (masquée + auto-expiration) */
+    .quick-fill-toast {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      width: calc(100% - 24px); max-width: 460px; z-index: 260;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; box-shadow: 0 12px 34px rgba(0,0,0,0.3);
+      padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .quick-fill-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 12.5px; font-weight: 600; color: var(--text);
+    }
+    .quick-fill-timer {
+      font-size: 11px; color: var(--text-muted); font-weight: 500;
+    }
+    .quick-fill-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 12.5px; padding: 6px 8px; border-radius: 8px;
+      background: var(--bg); border: 1px solid var(--border);
+    }
+    .quick-fill-lbl { color: var(--text-muted); font-size: 11.5px; font-weight: 500; }
+    .quick-fill-val { font-family: "SF Mono", Consolas, monospace; font-weight: 600; color: var(--text); margin-left: 6px; }
     .markdown-body {
       position: relative;
       font-size: 14px; line-height: 1.6; color: var(--text);
@@ -655,11 +678,16 @@
       <div id="view-note-body" class="markdown-body hidden"></div>
       <div id="view-note-details" class="details-grid"></div>
 
-      <div class="modal-actions" style="flex-direction: row; justify-content: flex-end;">
-        <button id="btn-edit-from-view-note" class="icon-btn" title="Modifier la fiche" aria-label="Modifier">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+      <div class="modal-actions" style="flex-direction: row; justify-content: space-between; align-items: center;">
+        <button id="btn-notify-from-view-note" class="icon-btn" title="Envoyer en notification / barre de copie rapide (60s)" aria-label="Envoyer en notification" style="font-size: 13px; padding: 8px 12px;">
+          🔔 Notification de copie
         </button>
-        <button id="btn-delete-from-view-note" class="icon-btn danger" title="Supprimer la fiche" aria-label="Supprimer">🗑️</button>
+        <div style="display: flex; gap: 6px;">
+          <button id="btn-edit-from-view-note" class="icon-btn" title="Modifier la fiche" aria-label="Modifier">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+          </button>
+          <button id="btn-delete-from-view-note" class="icon-btn danger" title="Supprimer la fiche" aria-label="Supprimer">🗑️</button>
+        </div>
       </div>
     </div>
   </div>
@@ -712,6 +740,9 @@
       <button id="btn-save-note" class="primary full-width">🔒 Chiffrer et enregistrer</button>
     </div>
   </div>
+
+  <!-- BARRE FLOTTANTE DE COPIE RAPIDE (NOTIFICATION ÉPHÉMÈRE DASHLANE) -->
+  <div id="quick-fill-toast" class="quick-fill-toast hidden" role="region" aria-label="Copie rapide"></div>
 
   <!-- OVERLAY DE CHARGEMENT / DÉCHIFFREMENT AVEC FLOU -->
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">

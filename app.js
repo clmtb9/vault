@@ -821,6 +821,7 @@ function lockNow() {
   closeOpenModal();
   closeViewNoteModal();
   closeEditNoteModal();
+  dismissQuickFillNotification();
   document.getElementById('vault-view')?.classList.add('hidden');
   document.getElementById('login-view')?.classList.remove('hidden');
   document.getElementById('login-status').textContent = 'Coffre verrouillé.';
@@ -1389,7 +1390,9 @@ async function deleteFileProtected(fileMeta) {
 }
 
 // --- NOTES SÉCURISÉES & COFFRE À SECRETS ---
-async function copyToClipboard(text, btnEl, feedback = '✅') {
+let clipboardClearTimeout = null;
+
+async function copyToClipboard(text, btnEl, feedback = '✅', isSensitive = true) {
   try {
     await navigator.clipboard.writeText(text || '');
     if (btnEl) {
@@ -1397,7 +1400,202 @@ async function copyToClipboard(text, btnEl, feedback = '✅') {
       btnEl.textContent = feedback;
       setTimeout(() => { btnEl.innerHTML = prevHtml; }, 1400);
     }
+    if (isSensitive) {
+      if (clipboardClearTimeout) clearTimeout(clipboardClearTimeout);
+      clipboardClearTimeout = setTimeout(async () => {
+        try {
+          if (document.hasFocus()) await navigator.clipboard.writeText('');
+        } catch (_) {}
+      }, 30000);
+    }
   } catch (_) {}
+}
+
+// --- SYSTÈME DE NOTIFICATION MASQUÉE AVEC COPIE PAR LIGNE (STYLE DASHLANE) ---
+let quickFillInterval = null;
+
+function formatNotificationMaskedPreview(sec) {
+  const raw = String(sec.value || '').trim();
+  if (!raw) return '';
+  const lbl = (sec.label || '').toLowerCase();
+  const isMasked = sec.masked !== false;
+
+  // Champ non secret (ex: date d'expiration 09-25, titulaire, SSID...) -> affiché en clair
+  if (!isMasked) {
+    return formatDashlaneFieldValue(sec, true);
+  }
+
+  const clean = raw.replace(/\s+/g, '');
+  const isCard = sec.format === 'card' || lbl.includes('numéro de carte');
+  const isCvv = lbl.includes('cvv') || lbl.includes('sécurité') || lbl.includes('cryptogramme');
+  const isPin = lbl.includes('pin') || lbl.includes('code');
+
+  if (isCard && clean.length >= 4) {
+    return `************${clean.slice(-4)}`;
+  }
+  if (isCvv) {
+    return '***';
+  }
+  if (isPin && clean.length <= 6) {
+    return '*'.repeat(clean.length || 4);
+  }
+  if (clean.length >= 8) {
+    return `••••••••${clean.slice(-3)}`;
+  }
+  return '••••••';
+}
+
+function dismissQuickFillNotification() {
+  if (quickFillInterval) {
+    clearInterval(quickFillInterval);
+    quickFillInterval = null;
+  }
+  const toast = document.getElementById('quick-fill-toast');
+  if (toast) {
+    toast.classList.add('hidden');
+    toast.innerHTML = '';
+  }
+}
+
+async function sendNoteToQuickNotification(noteItem) {
+  const filledSecrets = (Array.isArray(noteItem.secrets) ? noteItem.secrets : [])
+    .map((sec, index) => ({ ...sec, index, preview: formatNotificationMaskedPreview(sec) }))
+    .filter(sec => String(sec.value || '').trim() !== '');
+
+  if (filledSecrets.length === 0) {
+    alert('Aucun champ renseigné à envoyer en notification.');
+    return;
+  }
+
+  // 1. Si une coquille native Android (WebView / Capacitor) est présente, lui déléguer la RemoteViews
+  if (window.VaultNativeShell && typeof window.VaultNativeShell.showMaskedCopyNotification === 'function') {
+    window.VaultNativeShell.showMaskedCopyNotification(JSON.stringify({
+      entryId: noteItem.id,
+      title: noteItem.name,
+      timeoutMs: 60000,
+      lines: filledSecrets.map(s => ({
+        fieldIndex: s.index,
+        label: s.label,
+        maskedPreview: s.preview,
+        isSensitive: s.masked !== false
+      }))
+    }));
+  }
+
+  // 2. Afficher la barre flottante de copie rapide (60s) en bas de l'écran avec lignes masquées (************6005, ***, 09/25) + bouton Copier par ligne
+  dismissQuickFillNotification();
+  const toast = document.getElementById('quick-fill-toast');
+  let remainingSec = 60;
+
+  if (toast) {
+    const header = document.createElement('div');
+    header.className = 'quick-fill-header';
+    header.innerHTML = `
+      <span>🔔 ${escapeHtml(noteItem.name)}</span>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span id="quick-fill-timer" class="quick-fill-timer">60s</span>
+        <button type="button" class="icon-btn" style="padding:3px 7px; font-size:12px;" title="Fermer">✕</button>
+      </div>
+    `;
+    header.querySelector('button').onclick = dismissQuickFillNotification;
+    toast.appendChild(header);
+
+    filledSecrets.forEach((sec) => {
+      const row = document.createElement('div');
+      row.className = 'quick-fill-row';
+
+      const left = document.createElement('div');
+      left.style.minWidth = '0';
+      left.style.overflow = 'hidden';
+      left.style.textOverflow = 'ellipsis';
+      left.style.whiteSpace = 'nowrap';
+      left.innerHTML = `
+        <span class="quick-fill-lbl">${escapeHtml(sec.label)} :</span>
+        <span class="quick-fill-val">${escapeHtml(sec.preview)}</span>
+      `;
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'icon-btn';
+      copyBtn.style.padding = '5px 9px';
+      copyBtn.style.fontSize = '12px';
+      copyBtn.innerHTML = `${ICON_COPY_SVG} <span>Copier</span>`;
+      copyBtn.onclick = () => copyToClipboard(sec.value, copyBtn, '✅ Copié', sec.masked !== false);
+
+      row.append(left, copyBtn);
+      toast.appendChild(row);
+    });
+
+    toast.classList.remove('hidden');
+
+    quickFillInterval = setInterval(() => {
+      remainingSec -= 1;
+      const timerEl = document.getElementById('quick-fill-timer');
+      if (timerEl) timerEl.textContent = `${remainingSec}s`;
+      if (remainingSec <= 0) {
+        dismissQuickFillNotification();
+      }
+    }, 1000);
+  }
+
+  // 3. Notification système Web / PWA (via Service Worker) avec lignes masquées — le secret complet n'est jamais inclus dans la notification
+  if ('Notification' in window && 'serviceWorker' in navigator) {
+    try {
+      let perm = Notification.permission;
+      if (perm === 'default') {
+        perm = await Notification.requestPermission();
+      }
+      if (perm === 'granted') {
+        const reg = await navigator.serviceWorker.ready;
+        const bodyLines = filledSecrets.map(s => `${s.label} : ${s.preview}`).join('\n');
+        const actions = filledSecrets.slice(0, 2).map(s => ({
+          action: `copy_${s.index}`,
+          title: `Copier ${s.label}`
+        }));
+
+        await reg.showNotification(`🔒 ${noteItem.name}`, {
+          body: bodyLines,
+          tag: `vault-quick-${noteItem.id}`,
+          renotify: true,
+          silent: true,
+          requireInteraction: false,
+          data: { entryId: noteItem.id },
+          actions
+        });
+
+        // Auto-fermeture de la notification système après 60 secondes
+        setTimeout(async () => {
+          try {
+            const notifs = await reg.getNotifications({ tag: `vault-quick-${noteItem.id}` });
+            notifs.forEach(n => n.close());
+          } catch (_) {}
+        }, 60000);
+      }
+    } catch (err) {
+      console.warn('Notification système non disponible :', err);
+    }
+  }
+}
+
+// Réception des clics sur les boutons d'action "Copier" de la notification système (Service Worker -> Client)
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', async (event) => {
+    const msg = event.data;
+    if (!msg || msg.type !== 'VAULT_NOTIF_ACTION') return;
+    const noteItem = vaultData.files.find(f => f.id === msg.entryId && f.kind === 'note');
+    if (!noteItem || !Array.isArray(noteItem.secrets)) return;
+
+    let targetIndex = 0;
+    if (typeof msg.action === 'string' && msg.action.startsWith('copy_')) {
+      targetIndex = parseInt(msg.action.replace('copy_', ''), 10) || 0;
+    }
+    const targetSecret = noteItem.secrets[targetIndex] || noteItem.secrets.find(s => String(s.value || '').trim() !== '');
+    if (targetSecret && targetSecret.value) {
+      await copyToClipboard(targetSecret.value, null, '✅', targetSecret.masked !== false);
+      const status = document.getElementById('vault-status');
+      if (status) status.textContent = `✅ "${targetSecret.label}" copié dans le presse-papiers (effacement auto dans 30s).`;
+    }
+  });
 }
 
 function escapeHtml(str) {
@@ -1704,6 +1902,20 @@ function openViewNoteModal(noteItem) {
       <div class="details-label">Modifié le</div>
       <div class="details-value">${escapeHtml(noteItem.date)}</div>
     `;
+  }
+
+  const btnNotify = document.getElementById('btn-notify-from-view-note');
+  if (btnNotify) {
+    const hasFilledFields = Array.isArray(noteItem.secrets) && noteItem.secrets.some(s => String(s.value || '').trim() !== '');
+    if (hasFilledFields) {
+      btnNotify.classList.remove('hidden');
+      btnNotify.onclick = async () => {
+        closeViewNoteModal();
+        await sendNoteToQuickNotification(noteItem);
+      };
+    } else {
+      btnNotify.classList.add('hidden');
+    }
   }
 
   const btnEdit = document.getElementById('btn-edit-from-view-note');

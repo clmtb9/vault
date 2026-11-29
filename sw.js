@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vault-clmtb9-v28';
+const CACHE_NAME = 'vault-clmtb9-v29';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -23,5 +23,31 @@ self.addEventListener('fetch', (e) => {
         return res;
       })
       .catch(() => caches.match(e.request))
+  );
+});
+
+// Gestion des clics sur la notification de copie rapide (style Dashlane)
+self.addEventListener('notificationclick', (event) => {
+  const notif = event.notification;
+  const action = event.action || '';
+  const data = notif.data || {};
+  notif.close();
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        client.postMessage({
+          type: 'VAULT_NOTIF_ACTION',
+          entryId: data.entryId,
+          action
+        });
+        if ('focus' in client) {
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow('/vault/');
+      }
+    })
   );
 });

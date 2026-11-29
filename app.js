@@ -3,6 +3,7 @@ import {
   b64UrlToBuf,
   apiCall,
   hasLocalPinAccount,
+  isUnlocked,
   lockVaultMemory,
   setupLocalPinAccess,
   unlockWithLocalPin,
@@ -153,51 +154,70 @@ let displayedOtpId = null;
 let displayedOtpCode = '';
 
 async function prepareOtpPush() {
-  const button = document.getElementById('btn-enable-otp-push');
-  if (!button) return;
-  button.disabled = true;
-  try {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-      throw new Error('Web Push non pris en charge sur cet appareil');
-    }
-    const registration = await ensureServiceWorkerRegistration();
-    if (!registration) throw new Error('Service Worker indisponible');
-    const { publicKey } = await apiCall({ action: 'push-config' });
-    if (typeof publicKey !== 'string' || !publicKey) throw new Error('Clé VAPID absente');
-    otpPushConfig = { registration, publicKey: b64UrlToBuf(publicKey) };
-    button.disabled = false;
-  } catch (err) {
-    otpPushConfig = null;
-    button.disabled = false;
-    button.title = `Notifications 2FA indisponibles : ${err.message}`;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    throw new Error('Web Push non pris en charge sur cet appareil');
   }
+  const registration = await ensureServiceWorkerRegistration();
+  if (!registration || !registration.pushManager) throw new Error('Service Worker Push indisponible');
+  const { publicKey } = await apiCall({ action: 'push-config' });
+  if (typeof publicKey !== 'string' || !publicKey) throw new Error('Clé VAPID absente');
+  if (!isUnlocked()) return null;
+  otpPushConfig = { registration, publicKey: b64UrlToBuf(publicKey) };
+  return otpPushConfig;
 }
 
-document.getElementById('btn-enable-otp-push')?.addEventListener('click', async () => {
+function reportOtpPushError(err) {
   const status = document.getElementById('vault-status');
+  if (status && isUnlocked()) status.textContent = `Notifications 2FA indisponibles : ${err.message}`;
+  console.warn('Activation des notifications 2FA impossible', err);
+}
+
+async function registerOtpPushSubscription(subscriptionPromise) {
+  const subscription = await subscriptionPromise;
+  if (!isUnlocked()) return;
+  await apiCall({ action: 'push-subscribe', subscription: subscription.toJSON() });
+  const status = document.getElementById('vault-status');
+  if (status?.textContent.startsWith('Notifications 2FA indisponibles :')) status.textContent = '';
+}
+
+async function activateOtpPush() {
   try {
-    if (!otpPushConfig) {
-      await prepareOtpPush();
-      if (!otpPushConfig) throw new Error('Configuration Push indisponible sur le serveur ou cet appareil');
-      if (status) status.textContent = 'Configuration prête. Appuyez à nouveau pour activer les notifications.';
+    const config = otpPushConfig || await prepareOtpPush();
+    if (!config || !isUnlocked()) return;
+    if (Notification.permission === 'default') {
+      openNotifPermModal();
       return;
     }
     if (Notification.permission !== 'granted') {
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') throw new Error('Permission de notification non accordée');
-      if (status) status.textContent = 'Permission accordée. Appuyez à nouveau pour terminer l’activation.';
-      return;
+      throw new Error('autorisation bloquée ; autorisez les notifications dans les paramètres du navigateur ou du téléphone');
     }
-    const subscription = await otpPushConfig.registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: otpPushConfig.publicKey
-    });
-    await apiCall({ action: 'push-subscribe', subscription: subscription.toJSON() });
-    if (status) status.textContent = 'Notifications de codes 2FA activées sur cet appareil.';
+    const existing = await config.registration.pushManager.getSubscription();
+    if (!isUnlocked()) return;
+    const existingKey = existing?.options?.applicationServerKey;
+    if (existingKey && (existingKey.byteLength !== config.publicKey.byteLength ||
+        new Uint8Array(existingKey).some((byte, i) => byte !== config.publicKey[i]))) {
+      throw new Error('clé VAPID modifiée ; réinscription de cet appareil nécessaire');
+    }
+    let subscription = existing;
+    if (!subscription) {
+      try {
+        subscription = await config.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: config.publicKey
+        });
+      } catch (err) {
+        if (err.name === 'NotAllowedError' && Notification.permission === 'granted' && isUnlocked()) {
+          openNotifPermModal(null, { pushActivation: true });
+          return;
+        }
+        throw err;
+      }
+    }
+    await registerOtpPushSubscription(Promise.resolve(subscription));
   } catch (err) {
-    if (status) status.textContent = `Activation impossible : ${err.message}`;
+    reportOtpPushError(err);
   }
-});
+}
 
 function closeOtpModal() {
   document.getElementById('otp-modal')?.classList.add('hidden');
@@ -929,7 +949,7 @@ async function checkExpiryReminders() {
 }
 
 async function runAfterUnlockTasks() {
-  prepareOtpPush();
+  activateOtpPush();
   showInterruptedUploads();
   await autoDetectExpiries();
   await checkExpiryReminders();
@@ -1362,7 +1382,6 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
     runAfterUnlockTasks();
-    maybePromptNotificationPermissionOnFirstLaunch();
   } catch (err) {
     status.textContent = 'Erreur : ' + err.message;
   } finally {
@@ -1390,7 +1409,6 @@ async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
     document.getElementById('login-view')?.classList.add('hidden');
     document.getElementById('vault-view')?.classList.remove('hidden');
     runAfterUnlockTasks();
-    maybePromptNotificationPermissionOnFirstLaunch();
   } catch (e) {
     if (silentOnFail) {
       status.textContent = '';
@@ -1415,6 +1433,8 @@ if (isMobileDevice && !hasLocalPinAccount()) {
 
 function lockNow() {
   lockVaultMemory();
+  otpPushConfig = null;
+  closeNotifPermModal();
   vaultData = { folders: [], files: [], people: [] };
   activeFolderId = 'all';
   activePersonId = 'all';
@@ -2433,22 +2453,29 @@ async function ensureServiceWorkerRegistration() {
   return reg;
 }
 
-const NOTIF_PROMPTED_STORAGE_KEY = 'vault_notif_prompted_v1';
 let pendingNotificationNote = null;
+let pendingPushActivation = false;
 
 function closeNotifPermModal() {
   document.getElementById('notif-perm-modal')?.classList.add('hidden');
   pendingNotificationNote = null;
+  pendingPushActivation = false;
 }
 
-function openNotifPermModal(noteToSendAfter = null) {
+function openNotifPermModal(noteToSendAfter = null, { pushActivation = false } = {}) {
   const modal = document.getElementById('notif-perm-modal');
   const deniedHelp = document.getElementById('notif-perm-denied-help');
   const grantBtn = document.getElementById('btn-grant-notif-perm');
   const skipBtn = document.getElementById('btn-skip-notif-perm');
+  const desc = document.getElementById('notif-perm-desc');
   if (!modal) return;
+  if (!noteToSendAfter && !pushActivation && !modal.classList.contains('hidden')) return;
 
   pendingNotificationNote = noteToSendAfter;
+  pendingPushActivation = pushActivation;
+  if (desc) desc.textContent = pushActivation
+    ? 'Votre navigateur demande une confirmation pour activer les notifications de codes 2FA sur cet appareil.'
+    : 'Autorisez les notifications pour recevoir les codes 2FA et accéder aux champs copiés de vos fiches.';
   const isDenied = ('Notification' in window) && Notification.permission === 'denied';
   if (isDenied) {
     deniedHelp?.classList.remove('hidden');
@@ -2457,18 +2484,11 @@ function openNotifPermModal(noteToSendAfter = null) {
   } else {
     deniedHelp?.classList.add('hidden');
     grantBtn?.classList.remove('hidden');
+    if (grantBtn) grantBtn.textContent = pushActivation ? '🔔 Activer les notifications 2FA' : '🔔 Autoriser les notifications';
     if (skipBtn) skipBtn.textContent = 'Plus tard';
   }
 
   modal.classList.remove('hidden');
-}
-
-function maybePromptNotificationPermissionOnFirstLaunch() {
-  if (window.VaultNativeShell && typeof window.VaultNativeShell.showMaskedCopyNotification === 'function') return;
-  if (!('Notification' in window)) return;
-  if (Notification.permission === 'default' && !localStorage.getItem(NOTIF_PROMPTED_STORAGE_KEY)) {
-    openNotifPermModal(null);
-  }
 }
 
 function requestNotificationPermissionCompat() {
@@ -2504,11 +2524,9 @@ function requestNotificationPermissionCompat() {
 }
 
 document.getElementById('btn-close-notif-perm')?.addEventListener('click', () => {
-  localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1');
   closeNotifPermModal();
 });
 document.getElementById('btn-skip-notif-perm')?.addEventListener('click', () => {
-  localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1');
   closeNotifPermModal();
 });
 document.getElementById('btn-grant-notif-perm')?.addEventListener('click', async () => {
@@ -2523,9 +2541,29 @@ document.getElementById('btn-grant-notif-perm')?.addEventListener('click', async
   const deniedHelp = document.getElementById('notif-perm-denied-help');
   const skipBtn = document.getElementById('btn-skip-notif-perm');
 
+  if (pendingPushActivation && otpPushConfig && Notification.permission === 'granted') {
+    try {
+      const subscription = otpPushConfig.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: otpPushConfig.publicKey
+      });
+      if (grantBtn) grantBtn.disabled = true;
+      await registerOtpPushSubscription(subscription);
+      closeNotifPermModal();
+    } catch (err) {
+      reportOtpPushError(err);
+      if (deniedHelp) {
+        deniedHelp.textContent = `Activation impossible : ${err.message}`;
+        deniedHelp.classList.remove('hidden');
+      }
+    } finally {
+      if (grantBtn) grantBtn.disabled = false;
+    }
+    return;
+  }
+
   // Appeler Notification.requestPermission() immédiatement dans le geste utilisateur
   const permPromise = requestNotificationPermissionCompat();
-  try { localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1'); } catch (_) {}
 
   if (grantBtn) {
     grantBtn.disabled = true;
@@ -2536,11 +2574,9 @@ document.getElementById('btn-grant-notif-perm')?.addEventListener('click', async
     const perm = await permPromise;
     if (perm === 'granted') {
       closeNotifPermModal();
+      activateOtpPush();
       if (noteToSend) {
         await sendNoteToQuickNotification(noteToSend);
-      } else {
-        const status = document.getElementById('vault-status');
-        if (status) status.textContent = '🔔 Notifications autorisées sur cet appareil.';
       }
       return;
     }
@@ -3472,7 +3508,7 @@ document.getElementById('btn-close-edit-note')?.addEventListener('click', closeE
   { id: 'view-note-modal', close: closeViewNoteModal },
   { id: 'edit-file-modal', close: () => document.getElementById('edit-file-modal')?.classList.add('hidden') },
   { id: 'edit-note-modal', close: closeEditNoteModal },
-  { id: 'notif-perm-modal', close: () => { localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1'); closeNotifPermModal(); } }
+  { id: 'notif-perm-modal', close: closeNotifPermModal }
 ].forEach(({ id, close }) => {
   const backdrop = document.getElementById(id);
   backdrop?.addEventListener('click', (e) => {

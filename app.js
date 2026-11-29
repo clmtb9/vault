@@ -30,6 +30,82 @@ let tesseractLib = null;
 let tesseractWorkerPromise = null;
 let isOcrIndexing = false;
 
+// --- GESTION DU BOUTON RETOUR (NAVIGATION MODALES & CONFIRMATION FERMETURE) ---
+function initBackNavigationGuard() {
+  window.history.replaceState({ vaultGuard: 'root' }, '');
+  window.history.pushState({ vaultGuard: 'active' }, '');
+
+  window.addEventListener('popstate', () => {
+    // 1. Visionneuse plein écran ouverte -> fermer uniquement la visionneuse
+    const fileViewer = document.getElementById('file-viewer-modal');
+    if (fileViewer && !fileViewer.classList.contains('hidden')) {
+      closeFileViewer();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+
+    // 2. Modale d'édition de note ouverte -> fermer la modale d'édition
+    const editNoteModal = document.getElementById('edit-note-modal');
+    if (editNoteModal && !editNoteModal.classList.contains('hidden')) {
+      closeEditNoteModal();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+
+    // 3. Modale d'édition de fichier ouverte -> fermer la modale d'édition
+    const editFileModal = document.getElementById('edit-file-modal');
+    if (editFileModal && !editFileModal.classList.contains('hidden')) {
+      editFileModal.classList.add('hidden');
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+
+    // 4. Fiche de consultation de note ouverte -> fermer la fiche
+    const viewNoteModal = document.getElementById('view-note-modal');
+    if (viewNoteModal && !viewNoteModal.classList.contains('hidden')) {
+      closeViewNoteModal();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+
+    // 5. Fiche d'aperçu de document ouverte -> fermer la fiche
+    const openModal = document.getElementById('open-modal');
+    if (openModal && !openModal.classList.contains('hidden')) {
+      closeOpenModal();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+
+    // 6. Menu "+ Ajouter" déroulé -> le refermer
+    const addDropdown = document.getElementById('add-menu-dropdown');
+    if (addDropdown && !addDropdown.classList.contains('hidden')) {
+      addDropdown.classList.add('hidden');
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+
+    // 7. Vue configuration appareil ouverte -> revenir à l'écran de connexion
+    const setupView = document.getElementById('setup-view');
+    if (setupView && !setupView.classList.contains('hidden')) {
+      setupView.classList.add('hidden');
+      document.getElementById('login-view')?.classList.remove('hidden');
+      refreshLoginMode();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+
+    // 8. Aucune fiche ouverte -> demander confirmation avant de quitter / fermer l'application
+    const confirmExit = confirm('Voulez-vous vraiment quitter et fermer le coffre ?');
+    if (confirmExit) {
+      lockNow();
+      window.history.back();
+    } else {
+      window.history.pushState({ vaultGuard: 'active' }, '');
+    }
+  });
+}
+initBackNavigationGuard();
+
 const ICON_COPY_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="13" height="15" rx="3"/><path d="M4 7v11a3 3 0 0 0 3 3h10"/></svg>`;
 const ICON_EDIT_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`;
 const ICON_EDIT_SMALL_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`;

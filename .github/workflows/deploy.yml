@@ -30,12 +30,13 @@ jobs:
           node --check vault-core.js
           node --check upload-queue.js
           node --check ocr-fields.js
+          node --check organize.js
           node --check sw.js
 
       - name: Préparer l'artefact statique (sans backend)
         run: |
           mkdir -p _site
-          cp index.html app.js vault-core.js upload-queue.js ocr-fields.js sw.js manifest.json icon-*.png _site/
+          cp index.html app.js vault-core.js upload-queue.js ocr-fields.js organize.js sw.js manifest.json icon-*.png _site/
           if [ -d "icons" ]; then cp -r icons _site/; fi
 
       - name: Setup Pages

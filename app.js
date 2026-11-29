@@ -17,13 +17,23 @@ import {
 } from './vault-core.js';
 import { configureUploadQueue, enqueueFiles, showInterruptedUploads } from './upload-queue.js';
 import { findDatesInText, extractTemplateFields, supportsOcrFill } from './ocr-fields.js';
+import {
+  DEFAULT_PEOPLE, HOUSEHOLD_ID, DOC_TYPES, TYPE_BY_ID, DEFAULT_FOLDER_NAMES, BUILTIN_VIEWS,
+  detectDocType, suggestPersonId, suggestFolderId, suggestFolderToCreate, suggestFileName, matchesExpiryFilter
+} from './organize.js';
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/vault/sw.js', { updateViaCache: 'none' }).then(reg => reg.update()).catch(() => {});
 }
 
-let vaultData = { folders: [], files: [] };
+let vaultData = { folders: [], files: [], people: [], views: [] };
 let activeFolderId = 'all';
+let activePersonId = 'all';
+let activeTypeId = 'all';
+let activeExpiry = null;
+let selectionMode = false;
+const selectedIds = new Set();
+let lastFilteredIds = [];
 let searchQuery = '';
 let currentPreviewUrl = null;
 let pdfJsLib = null;
@@ -804,7 +814,7 @@ async function checkExpiryReminders() {
       if (!fileMeta) continue;
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(`⏰ ${fileMeta.name}`, {
-          body: `Ce document ${describeExpiry(daysUntil(item.due))} (${formatIsoDateFr(item.due)}).`,
+          body: `Ce document${personLabel(fileMeta.personId) ? ` (${personLabel(fileMeta.personId)})` : ''} ${describeExpiry(daysUntil(item.due))} (${formatIsoDateFr(item.due)}).`,
           tag: `vault-expiry-${item.id}`,
           data: { entryId: item.id },
           icon: 'icon-192.png'
@@ -1178,13 +1188,18 @@ function inferMimeType(fileMeta) {
 async function loadVault() {
   const raw = await readEncryptedJson('index.json.enc', { folders: [], files: [] });
   if (Array.isArray(raw)) {
-    vaultData = { folders: [], files: raw.map(f => ({ ...f, folderId: null, tags: [] })) };
+    vaultData = { folders: [], files: raw.map(f => ({ ...f, folderId: null, tags: [] })), people: [], views: [] };
   } else {
     vaultData = {
       folders: raw.folders || [],
-      files: (raw.files || []).map(f => ({ ...f, tags: Array.isArray(f.tags) ? f.tags : [] }))
+      files: (raw.files || []).map(f => ({ ...f, tags: Array.isArray(f.tags) ? f.tags : [] })),
+      people: Array.isArray(raw.people) ? raw.people : [],
+      views: Array.isArray(raw.views) ? raw.views : []
     };
   }
+  // Premier chargement : personnes par défaut (enregistrées avec la prochaine sauvegarde de l'index)
+  if (vaultData.people.length === 0) vaultData.people = DEFAULT_PEOPLE.map((p) => ({ ...p }));
+  renderPeopleBar();
   renderFolders();
   renderFiles();
   updateOcrIndexButton();
@@ -1267,8 +1282,15 @@ if (isMobileDevice && !hasLocalPinAccount()) {
 
 function lockNow() {
   lockVaultMemory();
-  vaultData = { folders: [], files: [] };
+  vaultData = { folders: [], files: [], people: [], views: [] };
   activeFolderId = 'all';
+  activePersonId = 'all';
+  activeTypeId = 'all';
+  activeExpiry = null;
+  selectionMode = false;
+  selectedIds.clear();
+  document.body.classList.remove('selection-mode');
+  document.getElementById('bulk-bar')?.classList.add('hidden');
   searchQuery = '';
   const searchInput = document.getElementById('search-input');
   if (searchInput) searchInput.value = '';
@@ -1336,6 +1358,148 @@ function renderFolders() {
   newBtn.textContent = '+ Dossier';
   newBtn.onclick = createFolder;
   bar.appendChild(newBtn);
+
+  if (vaultData.folders.length === 0) {
+    const suggestBtn = document.createElement('button');
+    suggestBtn.className = 'pill';
+    suggestBtn.style.borderStyle = 'dashed';
+    suggestBtn.textContent = '✨ Dossiers conseillés';
+    suggestBtn.title = `Crée : ${DEFAULT_FOLDER_NAMES.join(', ')}`;
+    suggestBtn.onclick = createSuggestedFolders;
+    bar.appendChild(suggestBtn);
+  }
+}
+
+// --- PERSONNES (Moi, Elle, Enfants, Foyer… modifiables) ---
+const getPerson = (id) => vaultData.people.find((p) => p.id === id) || null;
+const personLabel = (id) => getPerson(id)?.name || '';
+
+function defaultPersonForNew() {
+  if (getPerson(activePersonId)) return activePersonId;
+  return getPerson(HOUSEHOLD_ID) ? HOUSEHOLD_ID : null;
+}
+
+const unassignedCount = () => vaultData.files.filter((f) => !getPerson(f.personId)).length;
+
+function renderPeopleBar() {
+  const bar = document.getElementById('people-bar');
+  if (!bar) return;
+  bar.innerHTML = '';
+
+  const addPill = (id, label, editable = false) => {
+    const pill = document.createElement('div');
+    pill.className = 'pill person-pill' + (activePersonId === id ? ' active' : '');
+    const span = document.createElement('span');
+    span.textContent = label;
+    pill.appendChild(span);
+    pill.onclick = () => {
+      activePersonId = (activePersonId === id && id !== 'all') ? 'all' : id;
+      renderPeopleBar();
+      renderFiles();
+    };
+    if (editable) {
+      const editBtn = document.createElement('span');
+      editBtn.className = 'pill-edit';
+      editBtn.innerHTML = ICON_EDIT_SMALL_SVG;
+      editBtn.style.display = 'inline-flex';
+      editBtn.style.alignItems = 'center';
+      editBtn.onclick = async (e) => {
+        e.stopPropagation();
+        await editOrDeletePerson(id);
+      };
+      pill.appendChild(editBtn);
+    }
+    bar.appendChild(pill);
+  };
+
+  addPill('all', '👥 Tout le monde');
+  vaultData.people.forEach((p) => addPill(p.id, '👤 ' + p.name, true));
+  const pending = unassignedCount();
+  if (pending > 0) addPill('unassigned', `❔ À attribuer (${pending})`);
+
+  const newBtn = document.createElement('button');
+  newBtn.className = 'pill';
+  newBtn.style.borderStyle = 'dashed';
+  newBtn.textContent = '+ Personne';
+  newBtn.onclick = createPerson;
+  bar.appendChild(newBtn);
+}
+
+async function createPerson() {
+  const name = prompt('Prénom ou nom de la personne :');
+  if (!name || !name.trim()) return;
+  const status = document.getElementById('vault-status');
+  try {
+    vaultData.people.push({ id: crypto.randomUUID(), name: name.trim() });
+    await saveVault();
+    renderPeopleBar();
+  } catch (e) {
+    status.textContent = 'Erreur : ' + e.message;
+  }
+}
+
+async function editOrDeletePerson(personId) {
+  const person = getPerson(personId);
+  if (!person) return;
+  const newName = prompt('Nouveau nom (laissez vide pour supprimer cette personne) :', person.name);
+  if (newName === null) return;
+  const status = document.getElementById('vault-status');
+  try {
+    if (newName.trim() === '') {
+      if (!confirm(`Supprimer « ${person.name} » ? Ses documents deviendront « À attribuer ».`)) return;
+      vaultData.people = vaultData.people.filter((p) => p.id !== personId);
+      vaultData.files.forEach((f) => { if (f.personId === personId) delete f.personId; });
+      if (activePersonId === personId) activePersonId = 'all';
+    } else {
+      person.name = newName.trim();
+    }
+    await saveVault();
+    renderPeopleBar();
+    renderFiles();
+  } catch (e) {
+    status.textContent = 'Erreur : ' + e.message;
+  }
+}
+
+async function createSuggestedFolders() {
+  const existing = new Set(vaultData.folders.map((f) => normalizeStr(f.name)));
+  DEFAULT_FOLDER_NAMES.forEach((name) => {
+    if (!existing.has(normalizeStr(name))) vaultData.folders.push({ id: crypto.randomUUID(), name });
+  });
+  try {
+    await saveVault();
+    renderFolders();
+    renderFiles();
+  } catch (e) {
+    document.getElementById('vault-status').textContent = 'Erreur : ' + e.message;
+  }
+}
+
+// Retourne le dossier du même nom (sans tenir compte des accents/majuscules) ou le crée
+async function ensureFolder(name) {
+  let folder = vaultData.folders.find((f) => normalizeStr(f.name) === normalizeStr(name));
+  if (folder) return folder;
+  folder = { id: crypto.randomUUID(), name };
+  vaultData.folders.push(folder);
+  try {
+    await saveVault();
+  } catch (err) {
+    vaultData.folders = vaultData.folders.filter((f) => f !== folder);
+    throw err;
+  }
+  renderFolders();
+  return folder;
+}
+
+// Type de document détecté (mis en cache tant que le nom / le texte OCR ne changent pas)
+const typeCache = new WeakMap();
+function getItemTypeId(item) {
+  const sig = `${item.name}|${item.docType || ''}|${item.templateId || ''}|${item.kind || ''}|${(item.ocrText || '').length}`;
+  const cached = typeCache.get(item);
+  if (cached && cached.sig === sig) return cached.type;
+  const type = detectDocType(item);
+  typeCache.set(item, { sig, type });
+  return type;
 }
 
 async function createFolder() {
@@ -1418,33 +1582,39 @@ function getOcrMatchSnippet(text, terms) {
   return '';
 }
 
-const ITEM_CATEGORY_GROUPS = [
-  { id: 'identite', icon: '🪪', label: 'Pièces d’identité' },
-  { id: 'paiement', icon: '💳', label: 'Moyens de paiement' },
-  { id: 'identifiants', icon: '🔑', label: 'Identifiants' },
-  { id: 'perso', icon: '👤', label: 'Données personnelles' },
-  { id: 'wifi', icon: '📶', label: 'Wi-Fi & Réseaux' },
-  { id: 'notes', icon: '🗒️', label: 'Notes sécurisées' },
-  { id: 'fichiers', icon: '📎', label: 'Fichiers & Documents' }
-];
-
-function getItemGroupId(item) {
-  if (item?.kind !== 'note') return 'fichiers';
-  const tpl = NOTE_TEMPLATES.find(t => t.id === item.templateId);
-  return tpl?.group || 'notes';
-}
+const ITEM_TYPE_GROUPS = DOC_TYPES;
 
 function createItemRow(f, terms) {
   const folder = vaultData.folders.find(fld => fld.id === f.folderId);
   const isNote = f.kind === 'note';
   const mime = isNote ? 'application/x-vault-note' : inferMimeType(f);
   const row = document.createElement('div');
-  row.className = 'file-row';
+  row.className = 'file-row' + (selectionMode ? ' selectable' : '') + (selectedIds.has(f.id) ? ' selected' : '');
 
   const main = document.createElement('div');
   main.className = 'file-main';
-  main.onclick = () => isNote ? openViewNoteModal(f) : openDocumentModal(f);
+  main.onclick = () => {
+    if (selectionMode) {
+      toggleSelected(f.id);
+      return;
+    }
+    if (isNote) openViewNoteModal(f); else openDocumentModal(f);
+  };
 
+  if (selectionMode) {
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'row-check';
+    check.checked = selectedIds.has(f.id);
+    check.setAttribute('aria-label', `Sélectionner ${f.name}`);
+    check.onclick = (e) => e.stopPropagation();
+    check.onchange = () => toggleSelected(f.id);
+    row.dataset.itemId = f.id;
+    row.appendChild(check);
+  }
+
+  const personName = personLabel(f.personId);
+  const personChipHtml = personName ? `<span class="person-chip">👤 ${escapeHtml(personName)}</span>` : '';
   const tagsHtml = (f.tags || []).map(t => `<span class="tag-chip">#${t}</span>`).join('');
   const attachCount = isNote && Array.isArray(f.attachments) ? f.attachments.length : 0;
   const attachMeta = attachCount > 0 ? ` • 📎 ${attachCount}` : '';
@@ -1473,6 +1643,7 @@ function createItemRow(f, terms) {
         <span>${subMeta}</span>
         ${ocrBadgeHtml}
         ${expiryBadgeHtml}
+        ${personChipHtml}
         ${folder ? `<span class="tag-folder">📁 ${folder.name}</span>` : ''}
         ${tagsHtml}
       </div>
@@ -1484,15 +1655,57 @@ function createItemRow(f, terms) {
   return row;
 }
 
+function matchesActiveFilters(f) {
+  if (activeFolderId !== 'all' && f.folderId !== activeFolderId) return false;
+  if (activePersonId === 'unassigned') {
+    if (getPerson(f.personId)) return false;
+  } else if (activePersonId !== 'all' && f.personId !== activePersonId) {
+    return false;
+  }
+  if (activeTypeId !== 'all' && getItemTypeId(f) !== activeTypeId) return false;
+  if (activeExpiry) {
+    if (!f.expiresAt || !matchesExpiryFilter(daysUntil(f.expiresAt), activeExpiry)) return false;
+  }
+  return true;
+}
+
+function renderActiveFilters() {
+  const wrap = document.getElementById('active-filters');
+  if (!wrap) return;
+  wrap.replaceChildren();
+  const addChip = (label, onClear) => {
+    const chip = document.createElement('span');
+    chip.className = 'filter-chip';
+    chip.append(label);
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.textContent = '✕';
+    x.title = 'Retirer ce filtre';
+    x.setAttribute('aria-label', `Retirer le filtre ${label}`);
+    x.onclick = onClear;
+    chip.appendChild(x);
+    wrap.appendChild(chip);
+  };
+  if (activeTypeId !== 'all') {
+    const t = TYPE_BY_ID[activeTypeId];
+    addChip(`${t?.icon || ''} ${t?.label || activeTypeId}`, () => { activeTypeId = 'all'; renderFiles(); });
+  }
+  if (activeExpiry) {
+    addChip(activeExpiry === 'expired' ? '⛔ Expirés' : '⏰ Expire dans 90 jours', () => { activeExpiry = null; renderFiles(); });
+  }
+}
+
 function renderFiles() {
   const list = document.getElementById('file-list');
   if (!list) return;
   list.innerHTML = '';
+  renderPeopleBar();
+  renderActiveFilters();
 
   const terms = normalizeStr(searchQuery).replace(/#/g, '').split(/\s+/).filter(Boolean);
 
   const filtered = vaultData.files.filter((f) => {
-    if (activeFolderId !== 'all' && f.folderId !== activeFolderId) return false;
+    if (!matchesActiveFilters(f)) return false;
 
     if (terms.length > 0) {
       const folderName = vaultData.folders.find(fld => fld.id === f.folderId)?.name || '';
@@ -1501,23 +1714,26 @@ function renderFiles() {
       const noteText = f.kind === 'note' ? (f.content || '') : '';
       const attachText = (f.attachments || []).map(a => `${a.name || ''} ${a.ocrText || ''}`).join(' ');
       const ocrStr = f.ocrText || '';
-      const haystack = normalizeStr(`${f.name} ${folderName} ${tagsStr} ${secretText} ${noteText} ${attachText} ${ocrStr}`);
+      const typeLabel = TYPE_BY_ID[getItemTypeId(f)]?.label || '';
+      const haystack = normalizeStr(`${f.name} ${folderName} ${personLabel(f.personId)} ${typeLabel} ${tagsStr} ${secretText} ${noteText} ${attachText} ${ocrStr}`);
       return terms.every(term => haystack.includes(term));
     }
     return true;
   });
 
+  lastFilteredIds = filtered.map((f) => f.id);
   const countEl = document.getElementById('file-count');
   if (countEl) countEl.textContent = filtered.length;
+  updateBulkBar();
 
   if (filtered.length === 0) {
     list.innerHTML = `<div class="empty-state">Aucun document ou note trouvé.</div>`;
     return;
   }
 
-  ITEM_CATEGORY_GROUPS.forEach((group) => {
+  ITEM_TYPE_GROUPS.forEach((group) => {
     const groupItems = filtered
-      .filter(item => getItemGroupId(item) === group.id)
+      .filter(item => getItemTypeId(item) === group.id)
       .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fr', { sensitivity: 'base' }));
 
     if (groupItems.length === 0) return;
@@ -1526,11 +1742,16 @@ function renderFiles() {
     section.className = 'category-section';
 
     const header = document.createElement('div');
-    header.className = 'category-header';
+    header.className = 'category-header clickable';
+    header.title = activeTypeId === group.id ? 'Afficher tous les types' : `Filtrer : ${group.label}`;
     header.innerHTML = `
       <span>${group.icon} ${escapeHtml(group.label)}</span>
       <span class="category-count">${groupItems.length}</span>
     `;
+    header.onclick = () => {
+      activeTypeId = activeTypeId === group.id ? 'all' : group.id;
+      renderFiles();
+    };
     section.appendChild(header);
 
     groupItems.forEach((f) => {
@@ -1540,6 +1761,195 @@ function renderFiles() {
     list.appendChild(section);
   });
 }
+
+// --- SÉLECTION MULTIPLE & ATTRIBUTION EN LOT ---
+function toggleSelected(id) {
+  if (selectedIds.has(id)) selectedIds.delete(id); else selectedIds.add(id);
+  const row = document.querySelector(`.file-row[data-item-id="${CSS.escape(id)}"]`);
+  if (row) {
+    row.classList.toggle('selected', selectedIds.has(id));
+    const check = row.querySelector('.row-check');
+    if (check) check.checked = selectedIds.has(id);
+  }
+  updateBulkBar();
+}
+
+function fillBulkSelects() {
+  const personSel = document.getElementById('bulk-person');
+  const folderSel = document.getElementById('bulk-folder');
+  if (personSel) {
+    personSel.innerHTML = '<option value="">Personne : inchangée</option>';
+    vaultData.people.forEach((p) => personSel.add(new Option('👤 ' + p.name, p.id)));
+    personSel.add(new Option('Non attribuée', '__none__'));
+  }
+  if (folderSel) {
+    folderSel.innerHTML = '<option value="">Dossier : inchangé</option>';
+    vaultData.folders.forEach((f) => folderSel.add(new Option('📁 ' + f.name, f.id)));
+    folderSel.add(new Option('Aucun dossier', '__none__'));
+  }
+}
+
+function updateBulkBar() {
+  const bar = document.getElementById('bulk-bar');
+  const btn = document.getElementById('btn-select-mode');
+  if (btn) btn.textContent = selectionMode ? '✕ Quitter la sélection' : '☑ Sélectionner';
+  if (!bar) return;
+  bar.classList.toggle('hidden', !selectionMode);
+  const count = document.getElementById('bulk-count');
+  if (count) count.textContent = `${selectedIds.size} sélectionné${selectedIds.size > 1 ? 's' : ''}`;
+  const hasSelection = selectedIds.size > 0;
+  ['btn-bulk-apply', 'btn-bulk-auto'].forEach((id) => { const b = document.getElementById(id); if (b) b.disabled = !hasSelection; });
+}
+
+function setSelectionMode(on) {
+  selectionMode = on;
+  if (!on) selectedIds.clear();
+  document.body.classList.toggle('selection-mode', on);
+  if (on) fillBulkSelects();
+  renderFiles();
+}
+
+document.getElementById('btn-select-mode')?.addEventListener('click', () => setSelectionMode(!selectionMode));
+document.getElementById('btn-bulk-cancel')?.addEventListener('click', () => setSelectionMode(false));
+document.getElementById('btn-bulk-all')?.addEventListener('click', () => {
+  const allSelected = lastFilteredIds.length > 0 && lastFilteredIds.every((id) => selectedIds.has(id));
+  lastFilteredIds.forEach((id) => { if (allSelected) selectedIds.delete(id); else selectedIds.add(id); });
+  renderFiles();
+});
+
+document.getElementById('btn-bulk-apply')?.addEventListener('click', async () => {
+  const personVal = document.getElementById('bulk-person')?.value || '';
+  const folderVal = document.getElementById('bulk-folder')?.value || '';
+  if (!personVal && !folderVal) {
+    document.getElementById('vault-status').textContent = 'Choisissez une personne et/ou un dossier à appliquer.';
+    return;
+  }
+  const targets = vaultData.files.filter((f) => selectedIds.has(f.id));
+  targets.forEach((f) => {
+    if (personVal) { if (personVal === '__none__') delete f.personId; else f.personId = personVal; }
+    if (folderVal) f.folderId = folderVal === '__none__' ? null : folderVal;
+  });
+  await saveBulkChanges(`${targets.length} élément${targets.length > 1 ? 's' : ''} mis à jour.`);
+});
+
+document.getElementById('btn-bulk-auto')?.addEventListener('click', async () => {
+  const targets = vaultData.files.filter((f) => selectedIds.has(f.id));
+  let personDone = 0;
+  let folderDone = 0;
+  targets.forEach((f) => {
+    const personId = suggestPersonId(f, vaultData.people);
+    if (personId && f.personId !== personId) { f.personId = personId; personDone++; }
+    const folderId = suggestFolderId(getItemTypeId(f), vaultData.folders);
+    if (folderId && f.folderId !== folderId) { f.folderId = folderId; folderDone++; }
+  });
+  await saveBulkChanges(`✨ ${personDone} personne${personDone > 1 ? 's' : ''} et ${folderDone} dossier${folderDone > 1 ? 's' : ''} attribués automatiquement (sur ${targets.length}).`);
+});
+
+async function saveBulkChanges(message) {
+  const status = document.getElementById('vault-status');
+  try {
+    status.textContent = 'Enregistrement…';
+    await saveVault();
+    status.textContent = message;
+    renderFiles();
+  } catch (err) {
+    status.textContent = 'Erreur : ' + err.message;
+  }
+}
+
+// --- VUES (filtres enregistrés + vues prédéfinies) ---
+function currentViewState() {
+  return { person: activePersonId, folderId: activeFolderId, type: activeTypeId, expiry: activeExpiry, search: searchQuery };
+}
+
+function applyView(view) {
+  activePersonId = (view.person === 'unassigned' || getPerson(view.person)) ? view.person : 'all';
+  activeFolderId = vaultData.folders.some((f) => f.id === view.folderId) ? view.folderId : 'all';
+  activeTypeId = view.type && TYPE_BY_ID[view.type] ? view.type : 'all';
+  activeExpiry = view.expiry || null;
+  searchQuery = view.search || '';
+  const searchInput = document.getElementById('search-input');
+  if (searchInput) searchInput.value = searchQuery;
+  renderFolders();
+  renderFiles();
+}
+
+function initViewsMenu() {
+  const wrapper = document.getElementById('views-wrapper');
+  const btn = document.getElementById('btn-open-views');
+  const menu = document.getElementById('views-menu');
+  if (!wrapper || !btn || !menu) return;
+
+  const close = () => menu.classList.add('hidden');
+  const item = (label, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'add-menu-item';
+    b.textContent = label;
+    b.onclick = () => { close(); onClick(); };
+    return b;
+  };
+
+  const build = () => {
+    menu.replaceChildren();
+    BUILTIN_VIEWS.forEach((v) => menu.appendChild(item(v.name, () => applyView({ ...currentViewDefaults(), ...v }))));
+    if (vaultData.views.length > 0) {
+      const div = document.createElement('div');
+      div.className = 'add-menu-divider';
+      menu.appendChild(div);
+      vaultData.views.forEach((v) => {
+        const row = document.createElement('div');
+        row.className = 'view-row';
+        row.appendChild(item('⭐ ' + v.name, () => applyView(v)));
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'view-del';
+        del.textContent = '✕';
+        del.title = 'Supprimer cette vue';
+        del.onclick = async (e) => {
+          e.stopPropagation();
+          vaultData.views = vaultData.views.filter((x) => x.id !== v.id);
+          try { await saveVault(); } catch (_) {}
+          build();
+        };
+        row.appendChild(del);
+        menu.appendChild(row);
+      });
+    }
+    const div2 = document.createElement('div');
+    div2.className = 'add-menu-divider';
+    menu.appendChild(div2);
+    menu.appendChild(item('＋ Enregistrer la vue actuelle…', saveCurrentView));
+    menu.appendChild(item('↺ Réinitialiser les filtres', () => applyView({})));
+  };
+
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    if (menu.classList.contains('hidden')) { build(); menu.classList.remove('hidden'); } else close();
+  };
+  document.addEventListener('click', (e) => { if (!wrapper.contains(e.target)) close(); });
+}
+
+const currentViewDefaults = () => ({ person: 'all', folderId: 'all', type: 'all', expiry: null, search: '' });
+
+async function saveCurrentView() {
+  const state = currentViewState();
+  const hasFilter = state.person !== 'all' || state.folderId !== 'all' || state.type !== 'all' || state.expiry || state.search.trim();
+  if (!hasFilter) {
+    alert('Choisissez d’abord des filtres (personne, dossier, type, échéance ou recherche) à enregistrer.');
+    return;
+  }
+  const name = prompt('Nom de cette vue :');
+  if (!name || !name.trim()) return;
+  try {
+    vaultData.views.push({ id: crypto.randomUUID(), name: name.trim(), ...state });
+    await saveVault();
+    document.getElementById('vault-status').textContent = `Vue « ${name.trim()} » enregistrée.`;
+  } catch (err) {
+    document.getElementById('vault-status').textContent = 'Erreur : ' + err.message;
+  }
+}
+initViewsMenu();
 
 // --- MODALE APERÇU PAGE 1 + DÉTAILS + OUVERTURE ---
 async function openDocumentModal(fileMeta) {
@@ -1636,6 +2046,10 @@ async function openDocumentModal(fileMeta) {
     const detailsGrid = document.getElementById('file-details-grid');
     if (detailsGrid) {
       detailsGrid.innerHTML = `
+        <div class="details-label">Personne</div>
+        <div class="details-value">${personLabel(fileMeta.personId) ? '👤 ' + escapeHtml(personLabel(fileMeta.personId)) : 'Non attribuée'}</div>
+        <div class="details-label">Type</div>
+        <div class="details-value">${escapeHtml((TYPE_BY_ID[getItemTypeId(fileMeta)] || {}).icon || '')} ${escapeHtml((TYPE_BY_ID[getItemTypeId(fileMeta)] || {}).label || '')}</div>
         <div class="details-label">Dossier</div>
         <div class="details-value">📁 ${escapeHtml(folderName)}</div>
         ${tagsRowHtml}
@@ -1776,19 +2190,103 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
     expiryAutoLabel?.classList.add('hidden');
   };
 
+  const AUTO = '__auto__';
+  const autoMode = isNewUpload && isBatch;
   const select = document.getElementById('edit-file-folder');
+  const personSelect = document.getElementById('edit-file-person');
+  const typeSelect = document.getElementById('edit-file-type');
+  const suggestBox = document.getElementById('edit-file-suggest');
+
+  // Suggestions pour un nouveau document unique (type, personne, dossier, nom) ; en lot, tout est attribué document par document
+  const suggestions = (isNewUpload && !isBatch) ? { typeId: detectDocType(firstMeta), personId: suggestPersonId(firstMeta, vaultData.people) } : null;
+  if (suggestions) {
+    suggestions.folderId = suggestFolderId(suggestions.typeId, vaultData.folders);
+    suggestions.folderToCreate = suggestFolderToCreate(suggestions.typeId, vaultData.folders);
+  }
+
   const populateFolderOptions = (selectedId) => {
     if (!select) return;
-    select.innerHTML = '<option value="">Non classé</option>';
-    vaultData.folders.forEach((fld) => {
-      const opt = document.createElement('option');
-      opt.value = fld.id;
-      opt.textContent = fld.name;
-      if (selectedId === fld.id) opt.selected = true;
-      select.appendChild(opt);
-    });
+    select.innerHTML = '';
+    if (autoMode) select.add(new Option('✨ Automatique (selon le contenu)', AUTO));
+    select.add(new Option('Non classé', ''));
+    vaultData.folders.forEach((fld) => select.add(new Option(fld.name, fld.id)));
+    select.value = selectedId ?? '';
   };
-  populateFolderOptions(firstMeta.folderId);
+  populateFolderOptions(autoMode ? AUTO : (firstMeta.folderId || suggestions?.folderId || ''));
+
+  const populatePersonOptions = (selectedId) => {
+    if (!personSelect) return;
+    personSelect.innerHTML = '';
+    if (autoMode) personSelect.add(new Option('✨ Automatique (selon le contenu)', AUTO));
+    personSelect.add(new Option('Non attribuée', ''));
+    vaultData.people.forEach((p) => personSelect.add(new Option('👤 ' + p.name, p.id)));
+    personSelect.value = selectedId ?? '';
+  };
+  populatePersonOptions(autoMode
+    ? AUTO
+    : (getPerson(firstMeta.personId) ? firstMeta.personId : (isNewUpload ? (suggestions?.personId || defaultPersonForNew() || '') : '')));
+
+  if (typeSelect) {
+    typeSelect.innerHTML = '';
+    const autoTypeId = detectDocType({ ...firstMeta, docType: undefined });
+    typeSelect.add(new Option(`Automatique (${TYPE_BY_ID[autoTypeId]?.label || 'Autres fichiers'})`, ''));
+    DOC_TYPES.forEach((t) => typeSelect.add(new Option(`${t.icon} ${t.label}`, t.id)));
+    typeSelect.value = firstMeta.docType || '';
+    typeSelect.parentElement?.classList.toggle('hidden', isBatch);
+  }
+
+  const renderSuggestBox = () => {
+    if (!suggestBox) return;
+    suggestBox.replaceChildren();
+    if (autoMode) {
+      suggestBox.textContent = '✨ Les personnes et dossiers seront attribués automatiquement selon le contenu de chaque document. Vous pouvez les imposer ci-dessous.';
+      suggestBox.classList.remove('hidden');
+      return;
+    }
+    if (!suggestions) { suggestBox.classList.add('hidden'); return; }
+
+    const parts = [];
+    const type = TYPE_BY_ID[suggestions.typeId];
+    if (suggestions.typeId !== 'fichiers' && type) parts.push(`${type.icon} ${type.label}`);
+    if (suggestions.personId) parts.push(`👤 ${personLabel(suggestions.personId)}`);
+    const suggestedName = suggestFileName(firstMeta, getPerson(personSelect?.value));
+    if (parts.length === 0 && !suggestedName && !suggestions.folderToCreate) { suggestBox.classList.add('hidden'); return; }
+
+    const text = document.createElement('div');
+    text.textContent = parts.length > 0 ? `✨ Détecté : ${parts.join(' · ')}` : '✨ Suggestions';
+    suggestBox.appendChild(text);
+
+    const actions = document.createElement('div');
+    actions.className = 'suggest-actions';
+    if (suggestions.folderToCreate) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = `📁 Créer le dossier « ${suggestions.folderToCreate} »`;
+      b.onclick = async () => {
+        try {
+          const folder = await ensureFolder(suggestions.folderToCreate);
+          suggestions.folderId = folder.id;
+          suggestions.folderToCreate = null;
+          populateFolderOptions(folder.id);
+          renderSuggestBox();
+        } catch (err) {
+          alert('Impossible de créer le dossier : ' + err.message);
+        }
+      };
+      actions.appendChild(b);
+    }
+    if (suggestedName && nameInput) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = `✏️ Renommer : ${suggestedName}`;
+      b.onclick = () => { nameInput.value = suggestedName; };
+      actions.appendChild(b);
+    }
+    if (actions.children.length > 0) suggestBox.appendChild(actions);
+    suggestBox.classList.remove('hidden');
+  };
+  if (personSelect) personSelect.onchange = renderSuggestBox;
+  renderSuggestBox();
 
   // Création rapide d'un dossier sans quitter la fenêtre de classement
   const newFolderRow = document.getElementById('edit-file-new-folder-row');
@@ -1801,25 +2299,17 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
   const createFolderInline = async () => {
     const name = (newFolderInput?.value || '').trim();
     if (!name) { newFolderInput?.focus(); return; }
-    let folder = vaultData.folders.find((f) => normalizeStr(f.name) === normalizeStr(name));
-    if (!folder) {
-      folder = { id: crypto.randomUUID(), name };
-      vaultData.folders.push(folder);
-      if (newFolderCreate) newFolderCreate.disabled = true;
-      try {
-        await saveVault();
-        renderFolders();
-      } catch (err) {
-        vaultData.folders = vaultData.folders.filter((f) => f !== folder);
-        alert('Impossible de créer le dossier : ' + err.message);
-        return;
-      } finally {
-        if (newFolderCreate) newFolderCreate.disabled = false;
-      }
+    if (newFolderCreate) newFolderCreate.disabled = true;
+    try {
+      const folder = await ensureFolder(name);
+      populateFolderOptions(folder.id);
+      newFolderRow?.classList.add('hidden');
+      if (newFolderInput) newFolderInput.value = '';
+    } catch (err) {
+      alert('Impossible de créer le dossier : ' + err.message);
+    } finally {
+      if (newFolderCreate) newFolderCreate.disabled = false;
     }
-    populateFolderOptions(folder.id);
-    newFolderRow?.classList.add('hidden');
-    if (newFolderInput) newFolderInput.value = '';
   };
 
   if (newFolderToggle) newFolderToggle.onclick = () => {
@@ -1839,13 +2329,25 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
         if (!newName) return;
         firstMeta.name = newName;
       }
-      const chosenFolder = select ? (select.value || null) : null;
+      const folderChoice = select ? select.value : '';
+      const personChoice = personSelect ? personSelect.value : '';
       const chosenTags = tagsInput ? parseTagsInput(tagsInput.value) : [];
 
       targets.forEach((item) => {
-        item.folderId = chosenFolder;
+        // « Automatique » (lot de nouveaux documents) : on retient la suggestion propre à chaque document
+        item.folderId = folderChoice === AUTO
+          ? (suggestFolderId(getItemTypeId(item), vaultData.folders) || item.folderId || null)
+          : (folderChoice || null);
+        const personId = personChoice === AUTO
+          ? (suggestPersonId(item, vaultData.people) || (getPerson(item.personId) ? item.personId : null) || defaultPersonForNew())
+          : (personChoice || null);
+        if (personId) item.personId = personId; else delete item.personId;
         item.tags = [...chosenTags];
       });
+
+      if (!isBatch && typeSelect) {
+        if (typeSelect.value) firstMeta.docType = typeSelect.value; else delete firstMeta.docType;
+      }
 
       if (!isBatch && expiryInput && !expiryWrap?.classList.contains('hidden')) {
         const chosenExpiry = expiryInput.value || '';
@@ -2534,6 +3036,8 @@ function openViewNoteModal(noteItem) {
   const detailsEl = document.getElementById('view-note-details');
   if (detailsEl) {
     detailsEl.innerHTML = `
+      <div class="details-label">Personne</div>
+      <div class="details-value">${personLabel(noteItem.personId) ? '👤 ' + escapeHtml(personLabel(noteItem.personId)) : 'Non attribuée'}</div>
       <div class="details-label">Dossier</div>
       <div class="details-value">📁 ${escapeHtml(folderName)}</div>
       ${noteTagsRowHtml}
@@ -2669,6 +3173,16 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
       if (defaultFolderId === fld.id) opt.selected = true;
       folderSelect.appendChild(opt);
     });
+  }
+
+  const personSelectNote = document.getElementById('note-person-select');
+  if (personSelectNote) {
+    personSelectNote.innerHTML = '';
+    personSelectNote.add(new Option('Non attribuée', ''));
+    vaultData.people.forEach((p) => personSelectNote.add(new Option('👤 ' + p.name, p.id)));
+    personSelectNote.value = existingNote
+      ? (getPerson(existingNote.personId) ? existingNote.personId : '')
+      : (defaultPersonForNew() || '');
   }
 
   const colorsBar = document.getElementById('note-colors-bar');
@@ -2924,6 +3438,7 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
 
       const content = contentInput?.value || '';
       const folderId = folderSelect?.value || null;
+      const personId = personSelectNote?.value || null;
       const tags = parseTagsInput(tagsInput?.value || '');
       const dateStr = new Date().toLocaleDateString('fr-FR');
 
@@ -2959,6 +3474,7 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
           existingNote.templateId = currentTemplateId;
           existingNote.color = currentColor;
           existingNote.folderId = folderId;
+          if (personId) existingNote.personId = personId; else delete existingNote.personId;
           existingNote.tags = tags;
           existingNote.secrets = secrets;
           existingNote.attachments = finalAttachments;
@@ -2972,6 +3488,7 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
             color: currentColor,
             name: title,
             folderId,
+            personId: personId || undefined,
             tags,
             secrets,
             attachments: finalAttachments,
@@ -3128,6 +3645,7 @@ configureUploadQueue({
         type: file.type,
         size: file.size,
         folderId: context?.folderId || null,
+        personId: context?.personId || undefined,
         tags: [],
         date: new Date().toLocaleDateString('fr-FR')
       };
@@ -3162,7 +3680,7 @@ configureUploadQueue({
 async function addFilesToVault(files) {
   await loadVault();
   const folderId = activeFolderId !== 'all' ? activeFolderId : null;
-  return enqueueFiles(files, { folderId });
+  return enqueueFiles(files, { folderId, personId: getPerson(activePersonId) ? activePersonId : null });
 }
 
 document.getElementById('file-input').onchange = (e) => {

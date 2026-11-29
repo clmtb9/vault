@@ -532,6 +532,46 @@
     .folder-select-row button { white-space: nowrap; }
     .new-folder-row { display: flex; gap: 8px; align-items: center; margin: -4px 0 12px; }
     .new-folder-row input { flex: 1; margin: 0; min-width: 0; }
+
+    .edit-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 4px; }
+    .edit-grid-2 select { margin: 4px 0 12px; }
+    .suggest-box { margin: 0 0 12px; padding: 9px 11px; border-radius: 9px; font-size: 12.5px; background: var(--surface-hover); border: 1px solid var(--accent); }
+    .suggest-box .suggest-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+    .suggest-box button { padding: 4px 10px; font-size: 12px; }
+
+    .organize-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .organize-row > button { padding: 5px 12px; font-size: 13px; border-radius: 999px; }
+    .views-wrapper { position: relative; }
+    .views-dropdown { left: 0; right: auto; width: 270px; }
+    .views-dropdown .view-row { display: flex; align-items: center; }
+    .views-dropdown .view-row .add-menu-item { flex: 1; }
+    .views-dropdown .view-del { padding: 4px 8px; font-size: 12px; background: transparent; border: none; color: var(--text-muted); }
+    .active-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .filter-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 999px; font-size: 12px; background: var(--accent); color: #fff; }
+    .filter-chip button { background: rgba(255,255,255,0.25); color: #fff; border: none; border-radius: 999px; padding: 0 7px; font-size: 12px; line-height: 18px; }
+    .pill.person-pill { gap: 5px; }
+    .pill-count { font-size: 11px; opacity: 0.75; }
+    .person-chip { background: var(--bg); border: 1px solid var(--border); padding: 1px 6px; border-radius: 999px; font-size: 11px; color: var(--text); }
+    .category-header.clickable { cursor: pointer; }
+    .category-header.clickable:hover { color: var(--text); }
+
+    .file-row.selectable .file-main { cursor: pointer; }
+    .file-row.selected { background: var(--tag-bg); }
+    .row-check { width: 20px; height: 20px; margin: 0 4px 0 0; flex-shrink: 0; accent-color: var(--accent); }
+    .bulk-bar {
+      position: fixed; left: 50%; transform: translateX(-50%); bottom: 12px; z-index: 250;
+      width: calc(100% - 24px); max-width: 520px; padding: 12px; border-radius: var(--radius);
+      background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .bulk-bar-top { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; }
+    .bulk-bar-links { display: flex; gap: 12px; }
+    .link-btn { background: none; border: none; padding: 0; color: var(--accent); font-size: 12.5px; }
+    .bulk-bar-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .bulk-bar-fields select { margin: 0; }
+    .bulk-bar-actions { display: flex; gap: 8px; }
+    .bulk-bar-actions .primary { flex: 1; }
+    body.selection-mode #file-list { padding-bottom: 170px; }
     .upload-overlay { z-index: 340; }
     .upload-panel.behind-overlay { display: none; }
     .upload-overlay-progress { width: min(320px, 80vw); }
@@ -659,7 +699,7 @@
       <div class="toolbar">
         <div class="search-wrapper">
           <span class="search-icon">🔍</span>
-          <input id="search-input" type="search" placeholder="Nom, dossier, #tag ou texte dans les fichiers (OCR)..." autocomplete="off" />
+          <input id="search-input" type="search" placeholder="Nom, personne, dossier, type ou texte dans les fichiers (OCR)..." autocomplete="off" />
         </div>
         <div class="add-menu-wrapper" id="add-menu-wrapper">
           <button id="btn-open-add-menu" class="primary">+ Ajouter ▾</button>
@@ -668,9 +708,36 @@
         <input id="file-input" type="file" multiple class="hidden" />
       </div>
 
+      <div id="people-bar" class="folders-bar"></div>
       <div id="folders-bar" class="folders-bar"></div>
+      <div class="organize-row">
+        <div class="views-wrapper" id="views-wrapper">
+          <button id="btn-open-views" type="button" class="icon-btn">⭐ Vues ▾</button>
+          <div id="views-menu" class="add-menu-dropdown views-dropdown hidden"></div>
+        </div>
+        <button id="btn-select-mode" type="button" class="icon-btn">☑ Sélectionner</button>
+        <div id="active-filters" class="active-filters"></div>
+      </div>
       <div id="vault-status" class="status-text" style="margin-top:0; margin-bottom:8px;"></div>
       <div id="file-list" class="file-list"></div>
+    </div>
+
+    <div id="bulk-bar" class="bulk-bar hidden" role="region" aria-label="Actions sur la sélection">
+      <div class="bulk-bar-top">
+        <span id="bulk-count">0 sélectionné</span>
+        <span class="bulk-bar-links">
+          <button type="button" id="btn-bulk-all" class="link-btn">Tout sélectionner</button>
+          <button type="button" id="btn-bulk-cancel" class="link-btn">Terminer</button>
+        </span>
+      </div>
+      <div class="bulk-bar-fields">
+        <select id="bulk-person" aria-label="Personne"></select>
+        <select id="bulk-folder" aria-label="Dossier"></select>
+      </div>
+      <div class="bulk-bar-actions">
+        <button type="button" id="btn-bulk-apply" class="primary">Appliquer</button>
+        <button type="button" id="btn-bulk-auto" title="Détecte la personne et le dossier à partir du contenu (OCR)">✨ Attribution automatique</button>
+      </div>
     </div>
 
   </div>
@@ -717,6 +784,17 @@
       <div id="edit-file-name-wrap">
         <label style="font-size:12px; color:var(--text-muted);">Nom du fichier</label>
         <input id="edit-file-name" type="text" style="margin: 4px 0 12px;" />
+      </div>
+      <div id="edit-file-suggest" class="suggest-box hidden" role="status"></div>
+      <div class="edit-grid-2">
+        <div>
+          <label style="font-size:12px; color:var(--text-muted);">Personne</label>
+          <select id="edit-file-person"></select>
+        </div>
+        <div>
+          <label style="font-size:12px; color:var(--text-muted);">Type</label>
+          <select id="edit-file-type"></select>
+        </div>
       </div>
       <label style="font-size:12px; color:var(--text-muted);">Dossier</label>
       <div class="folder-select-row">
@@ -782,14 +860,16 @@
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:12px;">
         <div>
+          <label style="font-size:12px; color:var(--text-muted);">Personne</label>
+          <select id="note-person-select" style="margin-top:4px;"></select>
+        </div>
+        <div>
           <label style="font-size:12px; color:var(--text-muted);">Dossier</label>
           <select id="note-folder-select" style="margin-top:4px;"></select>
         </div>
-        <div>
-          <label style="font-size:12px; color:var(--text-muted);">Tags (virgules)</label>
-          <input id="note-tags-input" type="text" placeholder="banque, pin, secret" style="margin-top:4px;" />
-        </div>
       </div>
+      <label style="font-size:12px; color:var(--text-muted);">Tags (virgules)</label>
+      <input id="note-tags-input" type="text" placeholder="banque, pin, secret" style="margin: 4px 0 12px;" />
 
       <div id="note-secrets-section">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">

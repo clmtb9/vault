@@ -200,6 +200,9 @@
     }
     .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
     .modal-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+    .otp-modal { text-align: center; }
+    .otp-code { font: bold clamp(32px, 10vw, 42px) monospace; letter-spacing: .12em; margin: 24px 0; overflow-wrap: anywhere; }
+    .otp-account { color: var(--text-muted); overflow-wrap: anywhere; }
 
     .preview-box {
       width: 100%; min-height: 140px; max-height: 44vh; border-radius: 10px;
@@ -675,11 +678,28 @@
         <input id="file-input" type="file" multiple class="hidden" />
       </div>
 
+      <button id="btn-enable-otp-push" class="full-width" style="margin-bottom: 12px;">🔔 Activer les notifications de codes 2FA</button>
       <div id="people-bar" class="folders-bar"></div>
       <div id="folders-bar" class="folders-bar"></div>
       <div id="active-filters" class="active-filters"></div>
       <div id="vault-status" class="status-text" style="margin-top:0; margin-bottom:8px;"></div>
       <div id="file-list" class="file-list"></div>
+    </div>
+
+    <div id="otp-modal" class="modal-backdrop hidden" style="z-index: 300;" role="dialog" aria-modal="true" aria-labelledby="otp-heading">
+      <div class="modal otp-modal">
+        <div class="modal-header">
+          <h2 id="otp-heading">Code de sécurité reçu</h2>
+          <button id="btn-close-otp" class="icon-btn" aria-label="Fermer">✕</button>
+        </div>
+        <h2 id="otp-institution"></h2>
+        <div class="otp-account">Expéditeur indiqué par le message, non vérifié</div>
+        <div id="otp-account" class="otp-account"></div>
+        <div id="otp-time" class="otp-account"></div>
+        <div id="otp-code" class="otp-code"></div>
+        <button id="btn-copy-otp" class="primary full-width">Copier le code</button>
+        <div id="otp-status" class="status-text" aria-live="polite"></div>
+      </div>
     </div>
 
   </div>

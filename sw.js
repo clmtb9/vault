@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vault-clmtb9-v52';
+const CACHE_NAME = 'vault-clmtb9-v53';
 const SHARE_INBOX = 'vault-share-inbox';
 const EXPIRY_CACHE = 'vault-expiry-meta';
 const EXPIRY_URL = '/vault/expiry-schedule.json';
@@ -120,9 +120,15 @@ function closeVaultNotifications(entryId, tag) {
 }
 
 const autoCloseDeadlines = new Map();
+const otpDeliveries = new Map();
 
 self.addEventListener('message', (event) => {
   const msg = event.data;
+  if (msg?.type === 'VAULT_OTP_ACK') {
+    const delivery = otpDeliveries.get(msg.id);
+    if (delivery && delivery.clientId === event.source?.id) delivery.resolve();
+    return;
+  }
   if (!msg || msg.type !== 'VAULT_NOTIF_AUTOCLOSE') return;
   const delay = msg.delayMs || 60000;
   const deadline = Date.now() + delay;
@@ -137,6 +143,52 @@ self.addEventListener('message', (event) => {
   );
 });
 
+self.addEventListener('push', (event) => {
+  event.waitUntil((async () => {
+    let otp;
+    try {
+      otp = event.data?.json();
+    } catch (err) {
+      console.error('Notification Push invalide', err);
+    }
+    if (!otp || otp.type !== 'VAULT_OTP' || !/^\d{4,8}$/.test(otp.code) ||
+        typeof otp.institution !== 'string' || typeof otp.recipientAccount !== 'string' ||
+        !Number.isFinite(otp.timestamp)) {
+      await self.registration.showNotification('Notification Vault', { body: 'Notification reçue mais illisible.', icon: '/vault/icon-192.png' });
+      return;
+    }
+    await self.registration.showNotification('Code de sécurité reçu', {
+      body: `${otp.institution.slice(0, 100)} · ${otp.recipientAccount.slice(0, 254)}`,
+      icon: '/vault/icon-192.png',
+      data: otp
+    });
+  })());
+});
+
+async function deliverOtp(client, otp) {
+  const id = crypto.randomUUID();
+  let interval;
+  let timeout;
+  const delivered = new Promise((resolve) => {
+    otpDeliveries.set(id, { clientId: client.id, resolve: () => resolve(true) });
+    const send = () => client.postMessage({ type: 'VAULT_OTP_OPEN', id, otp });
+    send();
+    interval = setInterval(send, 250);
+    timeout = setTimeout(() => resolve(false), 15000);
+  });
+  const success = await delivered;
+  clearInterval(interval);
+  clearTimeout(timeout);
+  otpDeliveries.delete(id);
+  if (!success) {
+    await self.registration.showNotification('Code de sécurité reçu', {
+      body: 'Impossible d’ouvrir le code. Touchez pour réessayer.',
+      icon: '/vault/icon-192.png',
+      data: otp
+    });
+  }
+}
+
 // Gestion des clics sur la notification de copie rapide (style Dashlane)
 self.addEventListener('notificationclick', (event) => {
   const notif = event.notification;
@@ -144,6 +196,27 @@ self.addEventListener('notificationclick', (event) => {
   const action = event.action || (data.fieldIndex != null ? `copy_${data.fieldIndex}` : '');
   const tag = notif.tag;
   notif.close();
+
+  if (data.type === 'VAULT_OTP') {
+    event.waitUntil((async () => {
+      try {
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        let client = clients.find(c => new URL(c.url).pathname.startsWith('/vault/'));
+        if (client) await client.focus();
+        else client = await self.clients.openWindow('/vault/');
+        if (!client) throw new Error('Impossible d’ouvrir Vault');
+        await deliverOtp(client, data);
+      } catch (err) {
+        console.error('Ouverture de la notification OTP impossible', err);
+        await self.registration.showNotification('Code de sécurité reçu', {
+          body: 'Impossible d’ouvrir le code. Touchez pour réessayer.',
+          icon: '/vault/icon-192.png',
+          data
+        });
+      }
+    })());
+    return;
+  }
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

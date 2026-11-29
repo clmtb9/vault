@@ -1,5 +1,7 @@
 import {
   bufToB64,
+  b64UrlToBuf,
+  apiCall,
   hasLocalPinAccount,
   lockVaultMemory,
   setupLocalPinAccess,
@@ -54,6 +56,12 @@ function initBackNavigationGuard() {
   window.history.pushState({ vaultGuard: 'active' }, '');
 
   window.addEventListener('popstate', () => {
+    const otpModal = document.getElementById('otp-modal');
+    if (otpModal && !otpModal.classList.contains('hidden')) {
+      closeOtpModal();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
     // 1. Visionneuse plein écran ouverte -> fermer uniquement la visionneuse
     const fileViewer = document.getElementById('file-viewer-modal');
     if (fileViewer && !fileViewer.classList.contains('hidden')) {
@@ -139,6 +147,97 @@ function initBackNavigationGuard() {
   });
 }
 initBackNavigationGuard();
+
+let otpPushConfig = null;
+let displayedOtpId = null;
+let displayedOtpCode = '';
+
+async function prepareOtpPush() {
+  const button = document.getElementById('btn-enable-otp-push');
+  if (!button) return;
+  button.disabled = true;
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      throw new Error('Web Push non pris en charge sur cet appareil');
+    }
+    const registration = await ensureServiceWorkerRegistration();
+    if (!registration) throw new Error('Service Worker indisponible');
+    const { publicKey } = await apiCall({ action: 'push-config' });
+    if (typeof publicKey !== 'string' || !publicKey) throw new Error('Clé VAPID absente');
+    otpPushConfig = { registration, publicKey: b64UrlToBuf(publicKey) };
+    button.disabled = false;
+  } catch (err) {
+    otpPushConfig = null;
+    button.disabled = false;
+    button.title = `Notifications 2FA indisponibles : ${err.message}`;
+  }
+}
+
+document.getElementById('btn-enable-otp-push')?.addEventListener('click', async () => {
+  const status = document.getElementById('vault-status');
+  try {
+    if (!otpPushConfig) {
+      await prepareOtpPush();
+      if (!otpPushConfig) throw new Error('Configuration Push indisponible sur le serveur ou cet appareil');
+      if (status) status.textContent = 'Configuration prête. Appuyez à nouveau pour activer les notifications.';
+      return;
+    }
+    if (Notification.permission !== 'granted') {
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') throw new Error('Permission de notification non accordée');
+      if (status) status.textContent = 'Permission accordée. Appuyez à nouveau pour terminer l’activation.';
+      return;
+    }
+    const subscription = await otpPushConfig.registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: otpPushConfig.publicKey
+    });
+    await apiCall({ action: 'push-subscribe', subscription: subscription.toJSON() });
+    if (status) status.textContent = 'Notifications de codes 2FA activées sur cet appareil.';
+  } catch (err) {
+    if (status) status.textContent = `Activation impossible : ${err.message}`;
+  }
+});
+
+function closeOtpModal() {
+  document.getElementById('otp-modal')?.classList.add('hidden');
+  displayedOtpCode = '';
+  document.getElementById('otp-code').textContent = '';
+}
+
+async function copyOtp() {
+  const status = document.getElementById('otp-status');
+  try {
+    if (!displayedOtpCode || !navigator.clipboard) throw new Error('Presse-papiers indisponible');
+    await navigator.clipboard.writeText(displayedOtpCode);
+    status.textContent = 'Copié !';
+  } catch (err) {
+    status.textContent = `Copie impossible : ${err.message}`;
+  }
+}
+
+document.getElementById('btn-close-otp')?.addEventListener('click', closeOtpModal);
+document.getElementById('btn-copy-otp')?.addEventListener('click', copyOtp);
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const { type, id, otp } = event.data || {};
+    if (type !== 'VAULT_OTP_OPEN' || typeof id !== 'string' || !otp ||
+        !/^\d{4,8}$/.test(otp.code) || typeof otp.institution !== 'string' ||
+        typeof otp.recipientAccount !== 'string' || !Number.isFinite(otp.timestamp)) return;
+    event.source?.postMessage({ type: 'VAULT_OTP_ACK', id });
+    if (displayedOtpId === id) return;
+    displayedOtpId = id;
+    displayedOtpCode = otp.code;
+    document.getElementById('otp-institution').textContent = otp.institution;
+    document.getElementById('otp-account').textContent = `📬 ${otp.recipientAccount}`;
+    document.getElementById('otp-time').textContent = new Date(otp.timestamp).toLocaleString('fr-FR');
+    document.getElementById('otp-code').textContent = otp.code.replace(/(\d{3})(?=\d)/g, '$1 ');
+    document.getElementById('otp-status').textContent = '';
+    document.getElementById('otp-modal').classList.remove('hidden');
+    copyOtp();
+  });
+}
 
 const ICON_COPY_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="13" height="15" rx="3"/><path d="M4 7v11a3 3 0 0 0 3 3h10"/></svg>`;
 const ICON_EDIT_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`;
@@ -827,6 +926,7 @@ async function checkExpiryReminders() {
 }
 
 async function runAfterUnlockTasks() {
+  prepareOtpPush();
   showInterruptedUploads();
   await autoDetectExpiries();
   await checkExpiryReminders();

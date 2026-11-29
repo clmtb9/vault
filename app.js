@@ -741,14 +741,6 @@ function describeExpiry(days) {
   return `expire dans ${days} jours`;
 }
 
-function createExpiryBadgeHtml(fileMeta) {
-  if (!fileMeta.expiresAt) return '';
-  const days = daysUntil(fileMeta.expiresAt);
-  if (days < 0) return `<span class="expiry-badge expired">⛔ Expiré le ${formatIsoDateFr(fileMeta.expiresAt)}</span>`;
-  if (days <= 30) return `<span class="expiry-badge warn">⏰ ${days === 0 ? 'Expire aujourd’hui' : `Expire dans ${days} j`}</span>`;
-  return `<span class="expiry-badge">📅 Exp. ${formatIsoDateFr(fileMeta.expiresAt)}</span>`;
-}
-
 // Le planning est stocké en clair (id + échéance, sans nom ni contenu) pour que le Service Worker
 // puisse rappeler les échéances en arrière-plan sans que le coffre soit déverrouillé.
 const EXPIRY_CACHE = 'vault-expiry-meta';
@@ -1647,17 +1639,10 @@ function createItemRow(f, terms) {
 
   const personName = personLabel(f.personId);
   const personChipHtml = personName ? `<span class="person-chip">👤 ${escapeHtml(personName)}</span>` : '';
-  const tagsHtml = (f.tags || []).map(t => `<span class="tag-chip">#${t}</span>`).join('');
   const attachCount = isNote && Array.isArray(f.attachments) ? f.attachments.length : 0;
-  const attachMeta = attachCount > 0 ? ` • 📎 ${attachCount}` : '';
-  const subMeta = isNote
-    ? `• Note chiffrée${attachMeta}`
-    : `• ${formatFileSize(f.size)}`;
-
-  const ocrBadgeHtml = (!isNote && f.ocrText)
-    ? `<span class="ocr-badge" title="Texte indexé pour la recherche OCR">🔎 OCR</span>`
+  const attachChipHtml = attachCount > 0
+    ? `<span class="attach-chip" title="${attachCount} pièce${attachCount > 1 ? 's' : ''} jointe${attachCount > 1 ? 's' : ''}">📎 ${attachCount}</span>`
     : '';
-  const expiryBadgeHtml = isNote ? '' : createExpiryBadgeHtml(f);
 
   const snippetText = (terms.length > 0 && f.ocrText)
     ? getOcrMatchSnippet(f.ocrText, terms)
@@ -1669,15 +1654,11 @@ function createItemRow(f, terms) {
   main.innerHTML = `
     <div class="file-badge">${getFileIcon(mime, f)}</div>
     <div class="file-meta">
-      <div class="file-title">${f.name}</div>
+      <div class="file-title">${escapeHtml(f.name)}</div>
       <div class="file-sub">
-        <span>${f.date}</span>
-        <span>${subMeta}</span>
-        ${ocrBadgeHtml}
-        ${expiryBadgeHtml}
         ${personChipHtml}
-        ${folder ? `<span class="tag-folder">📁 ${folder.name}</span>` : ''}
-        ${tagsHtml}
+        ${folder ? `<span class="tag-folder">📁 ${escapeHtml(folder.name)}</span>` : ''}
+        ${attachChipHtml}
       </div>
       ${snippetHtml}
     </div>

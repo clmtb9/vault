@@ -24,7 +24,6 @@ if ('serviceWorker' in navigator) {
 
 let vaultData = { folders: [], files: [] };
 let activeFolderId = 'all';
-let activeTag = null;
 let searchQuery = '';
 let currentPreviewUrl = null;
 let pdfJsLib = null;
@@ -1187,7 +1186,6 @@ async function loadVault() {
     };
   }
   renderFolders();
-  renderTagsBar();
   renderFiles();
   updateOcrIndexButton();
 }
@@ -1271,7 +1269,6 @@ function lockNow() {
   lockVaultMemory();
   vaultData = { folders: [], files: [] };
   activeFolderId = 'all';
-  activeTag = null;
   searchQuery = '';
   const searchInput = document.getElementById('search-input');
   if (searchInput) searchInput.value = '';
@@ -1331,7 +1328,6 @@ function renderFolders() {
   };
 
   addPill('all', 'Tous');
-  addPill('unclassified', 'Non classés');
   vaultData.folders.forEach((folder) => addPill(folder.id, '📁 ' + folder.name, true));
 
   const newBtn = document.createElement('button');
@@ -1387,42 +1383,6 @@ async function editOrDeleteFolder(folderId) {
   } catch (e) {
     status.textContent = 'Erreur : ' + e.message;
   }
-}
-
-// --- TAGS ---
-function renderTagsBar() {
-  const bar = document.getElementById('tags-bar');
-  if (!bar) return;
-
-  const tagMap = new Map();
-  vaultData.files.forEach(f => {
-    (f.tags || []).forEach(t => {
-      const key = normalizeStr(t);
-      if (!tagMap.has(key)) tagMap.set(key, t);
-    });
-  });
-
-  if (tagMap.size === 0) {
-    bar.classList.add('hidden');
-    activeTag = null;
-    return;
-  }
-
-  bar.classList.remove('hidden');
-  bar.innerHTML = '';
-
-  tagMap.forEach((displayTag, normKey) => {
-    const pill = document.createElement('div');
-    const isActive = activeTag === normKey;
-    pill.className = 'pill tag-pill' + (isActive ? ' active' : '');
-    pill.textContent = '#' + displayTag;
-    pill.onclick = () => {
-      activeTag = isActive ? null : normKey;
-      renderTagsBar();
-      renderFiles();
-    };
-    bar.appendChild(pill);
-  });
 }
 
 // --- FICHIERS & NOTES CHIFFRÉES ---
@@ -1532,13 +1492,7 @@ function renderFiles() {
   const terms = normalizeStr(searchQuery).replace(/#/g, '').split(/\s+/).filter(Boolean);
 
   const filtered = vaultData.files.filter((f) => {
-    if (activeFolderId === 'unclassified' && f.folderId) return false;
-    if (activeFolderId !== 'all' && activeFolderId !== 'unclassified' && f.folderId !== activeFolderId) return false;
-
-    if (activeTag) {
-      const fileTagKeys = (f.tags || []).map(normalizeStr);
-      if (!fileTagKeys.includes(activeTag)) return false;
-    }
+    if (activeFolderId !== 'all' && f.folderId !== activeFolderId) return false;
 
     if (terms.length > 0) {
       const folderName = vaultData.folders.find(fld => fld.id === f.folderId)?.name || '';
@@ -1908,7 +1862,6 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
       const status = document.getElementById('vault-status');
       status.textContent = 'Enregistrement des informations...';
       await saveVault();
-      renderTagsBar();
       renderFiles();
       status.textContent = '';
     };
@@ -1941,7 +1894,6 @@ async function deleteFileProtected(fileMeta) {
     }
     vaultData.files = vaultData.files.filter(item => item.id !== fileMeta.id);
     await saveVault();
-    renderTagsBar();
     renderFiles();
     status.textContent = 'Élément supprimé.';
   } catch (e) {
@@ -2706,7 +2658,7 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
   const folderSelect = document.getElementById('note-folder-select');
   const defaultFolderId = existingNote
     ? existingNote.folderId
-    : ((activeFolderId !== 'all' && activeFolderId !== 'unclassified') ? activeFolderId : null);
+    : (activeFolderId !== 'all' ? activeFolderId : null);
 
   if (folderSelect) {
     folderSelect.innerHTML = '<option value="">Non classé</option>';
@@ -3035,7 +2987,6 @@ function openEditNoteModal(existingNote = null, presetTemplateId = null) {
         }
 
         closeEditNoteModal();
-        renderTagsBar();
         renderFiles();
         status.textContent = '';
       } catch (err) {
@@ -3198,7 +3149,6 @@ configureUploadQueue({
 
     status.textContent = 'Mise à jour de l\'index chiffré...';
     await saveVault();
-    renderTagsBar();
     renderFiles();
     updateOcrIndexButton();
     status.textContent = '';
@@ -3211,7 +3161,7 @@ configureUploadQueue({
 
 async function addFilesToVault(files) {
   await loadVault();
-  const folderId = (activeFolderId !== 'all' && activeFolderId !== 'unclassified') ? activeFolderId : null;
+  const folderId = activeFolderId !== 'all' ? activeFolderId : null;
   return enqueueFiles(files, { folderId });
 }
 

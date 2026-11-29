@@ -1520,6 +1520,19 @@ function maybePromptNotificationPermissionOnFirstLaunch() {
   }
 }
 
+function requestNotificationPermissionCompat() {
+  return new Promise((resolve) => {
+    try {
+      const res = Notification.requestPermission((cbPerm) => resolve(cbPerm));
+      if (res && typeof res.then === 'function') {
+        res.then(resolve).catch(() => resolve(Notification.permission || 'denied'));
+      }
+    } catch (_) {
+      resolve(Notification.permission || 'denied');
+    }
+  });
+}
+
 document.getElementById('btn-close-notif-perm')?.addEventListener('click', () => {
   localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1');
   closeNotifPermModal();
@@ -1531,21 +1544,47 @@ document.getElementById('btn-skip-notif-perm')?.addEventListener('click', () => 
 document.getElementById('btn-grant-notif-perm')?.addEventListener('click', async () => {
   localStorage.setItem(NOTIF_PROMPTED_STORAGE_KEY, '1');
   const noteToSend = pendingNotificationNote;
+  const grantBtn = document.getElementById('btn-grant-notif-perm');
+  const deniedHelp = document.getElementById('notif-perm-denied-help');
+  const skipBtn = document.getElementById('btn-skip-notif-perm');
+
   if (!('Notification' in window)) {
+    alert('Les notifications ne sont pas supportées par ce navigateur.');
     closeNotifPermModal();
     return;
   }
-  const perm = await Notification.requestPermission();
-  if (perm === 'granted') {
-    closeNotifPermModal();
-    if (noteToSend) {
-      await sendNoteToQuickNotification(noteToSend);
-    } else {
-      const status = document.getElementById('vault-status');
-      if (status) status.textContent = '🔔 Notifications autorisées sur cet appareil.';
+
+  if (grantBtn) {
+    grantBtn.disabled = true;
+    grantBtn.textContent = 'Demande en cours...';
+  }
+
+  try {
+    const perm = await requestNotificationPermissionCompat();
+    if (perm === 'granted') {
+      closeNotifPermModal();
+      if (noteToSend) {
+        await sendNoteToQuickNotification(noteToSend);
+      } else {
+        const status = document.getElementById('vault-status');
+        if (status) status.textContent = '🔔 Notifications autorisées sur cet appareil.';
+      }
+      return;
     }
-  } else {
-    openNotifPermModal(noteToSend);
+
+    // Si refusé ou bloqué silencieusement par le navigateur / Android
+    if (deniedHelp) {
+      deniedHelp.textContent = perm === 'denied'
+        ? 'Les notifications sont bloquées. Ouvrez les paramètres de votre téléphone (Applications → Chrome / Vault → Notifications) ou cliquez sur l’icône à gauche de la barre d’adresse pour les autoriser.'
+        : 'Le navigateur n’a pas affiché la demande (ou l’a bloquée). Vérifiez les paramètres de notifications de votre navigateur / téléphone pour ce site.';
+      deniedHelp.classList.remove('hidden');
+    }
+    if (skipBtn) skipBtn.textContent = 'Fermer';
+  } finally {
+    if (grantBtn) {
+      grantBtn.disabled = false;
+      grantBtn.textContent = '🔔 Autoriser les notifications';
+    }
   }
 });
 

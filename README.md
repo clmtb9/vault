@@ -8,6 +8,14 @@ PWA de coffre-fort chiffré, JavaScript vanilla (modules ES), publiée sur GitHu
 - Compte à rebours (`otp.js`) : barre + `mm:ss`, alerte sous 30 s (texte + motif, pas la couleur seule), « Code probablement expiré » à zéro (copie toujours possible). Sans durée détectée : « Reçu il y a X min ». Voir `backend/OTP-SETUP.md` pour la détection côté Scaleway.
 - Historique « Codes récents » : en mémoire uniquement, 10 entrées / 10 min par défaut (5/10/30 min ou désactivé), doublons < 60 s ignorés, codes masqués (re-masquage automatique), purge au verrouillage, à la fermeture et via « Tout effacer ». Seuls les codes reçus application ouverte sont captés.
 
+## Liens entre éléments
+
+- Index chiffré : `vaultData.links = [{ id, a, b, kind, createdAt }]` (`kind` : `relatedTo` | `proofFor` | `credentialsFor`), table d’arêtes unique sans duplication par élément. Liens non orientés (A-B = B-A), au plus un par paire. Absence de `links` = tableau vide ; `Map<id, arêtes[]>` construite au chargement (`links.js`).
+- Section « Éléments liés » dans les fiches et les documents : pastilles icône + nom (jamais de champ secret), « Lier à… » (recherche de l’application, filtre par type), navigation avec pile « ← Retour ».
+- À l’import, une suggestion de lien (institution détectée par OCR) est proposée et doit être validée manuellement.
+- Suppression d’un élément lié : avertissement (« lié à N éléments ») puis suppression des arêtes ; réglages → Stockage : retrait des liens orphelins.
+- Écritures concurrentes : à l’ajout d’un lien, fusion par union d’`id` avec la version distante. Limite : sans tombstone, un lien supprimé sur un appareil peut réapparaître s’il est encore présent localement sur un autre au moment d’une fusion.
+
 ## Réglages
 
 Écran unique « ⚙️ Réglages » (`settings-view.js`). Deux portées, signalées par un badge :

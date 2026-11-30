@@ -101,7 +101,7 @@ const BANKS = [
   'Crédit du Nord', 'Banque Populaire', 'Trade Republic', 'Wise'
 ];
 
-function findBank(text) {
+export function findBank(text) {
   const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, "'");
   const hay = norm(text);
   let best = null;

@@ -32,11 +32,15 @@ import {
   deviceFingerprint, validateUserEntry, formatUserEntry, normalizeDevices, touchDevice, removeDevice, renameDevice, revocationSteps
 } from './devices.js';
 import qrcode from './vendor/qrcode.mjs';
+import {
+  LINK_KINDS, normalizeLinks, buildLinkIndex, otherEnd, addLink, removeLink, removeLinksForItem, countLinks,
+  findOrphanLinks, removeOrphanLinks, unlinkedCandidates, suggestLinkTargets, mergeLinks
+} from './links.js';
 import { writeClipboard, scheduleClipboardClear, normalizeOtpCode, otpClearDelayMs } from './clipboard.js';
 import {
   computeExpiresAt, remainingMs, formatMmSs, validityState, relativeAge, addToHistory, pruneHistory, removeFromHistory, maskCode
 } from './otp.js';
-import { findDatesInText, extractTemplateFields, supportsOcrFill } from './ocr-fields.js';
+import { findDatesInText, extractTemplateFields, supportsOcrFill, findBank } from './ocr-fields.js';
 import {
   DEFAULT_PEOPLE, HOUSEHOLD_ID, DOC_TYPES, TYPE_BY_ID, DEFAULT_FOLDER_NAMES,
   detectDocType, suggestPersonId, suggestFolderId, suggestFolderToCreate, suggestFileName
@@ -95,6 +99,12 @@ function initBackNavigationGuard() {
   window.history.pushState({ vaultGuard: 'active' }, '');
 
   window.addEventListener('popstate', () => {
+    const linkPickerModal = document.getElementById('link-picker-modal');
+    if (linkPickerModal && !linkPickerModal.classList.contains('hidden')) {
+      closeLinkPicker();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
     const devicesModal = document.getElementById('devices-modal');
     if (devicesModal && !devicesModal.classList.contains('hidden')) {
       closeDevices();
@@ -1768,6 +1778,8 @@ async function loadVault() {
   // Champs ajoutés après coup : absents = valeurs par défaut
   vaultData.settings = normalizeSharedSettings(vaultData.settings);
   vaultData.devices = normalizeDevices(vaultData.devices);
+  vaultData.links = normalizeLinks(vaultData.links);
+  rebuildLinkIndex();
   // Premier chargement : personnes par défaut (enregistrées avec la prochaine sauvegarde de l'index)
   if (vaultData.people.length === 0) vaultData.people = DEFAULT_PEOPLE.map((p) => ({ ...p }));
   syncState.lastSyncAt = Date.now();
@@ -1946,6 +1958,8 @@ function purgeSensitiveUi() {
   clearOtpHistory();
   closeDevices();
   closeSettings();
+  closeLinkPicker();
+  linkNavStack = [];
   closeOpenModal();
   closeViewNoteModal();
   closeEditNoteModal();
@@ -1990,6 +2004,7 @@ function finishKeyPurge() {
   pendingKeyPurge = false;
   lockVaultMemory();
   vaultData = { folders: [], files: [], people: [] };
+  linkIndex = new Map();
   otpPushConfig = null;
   displayedOtpCode = '';
   activeFolderId = 'all';
@@ -2205,7 +2220,9 @@ const settingsContext = {
   typeOf: getItemTypeId,
   typeMeta: (id) => TYPE_BY_ID[id] || { icon: '📎', label: id },
   hasLocalPin: hasLocalPinAccount,
+  getLinkStats: () => ({ total: (vaultData.links || []).length, orphans: orphanLinkCount() }),
   actions: {
+    cleanOrphanLinks: cleanOrphanLinks,
     openDevices: () => openDevices(),
     showMasterKey: showMasterKeyBackup,
     changePin: async () => {
@@ -2766,6 +2783,22 @@ function renderActiveFilters() {
   }
 }
 
+// Recherche texte partagée (liste principale et sélecteur de liens)
+function matchesSearchTerms(f, terms) {
+  if (terms.length === 0) return true;
+  const folderName = vaultData.folders.find(fld => fld.id === f.folderId)?.name || '';
+  const tagsStr = (f.tags || []).join(' ');
+  const secretText = (f.secrets || []).map(s => `${s.label} ${s.masked === false ? s.value : ''}`).join(' ');
+  const noteText = f.kind === 'note' ? (f.content || '') : '';
+  const attachText = (f.attachments || []).map(a => `${a.name || ''} ${a.ocrText || ''}`).join(' ');
+  const ocrStr = f.ocrText || '';
+  const typeLabel = TYPE_BY_ID[getItemTypeId(f)]?.label || '';
+  const haystack = normalizeStr(`${f.name} ${folderName} ${personLabel(f.personId)} ${typeLabel} ${tagsStr} ${secretText} ${noteText} ${attachText} ${ocrStr}`);
+  return terms.every(term => haystack.includes(term));
+}
+
+const searchTerms = (query) => normalizeStr(query).replace(/#/g, '').split(/\s+/).filter(Boolean);
+
 function renderFiles() {
   const list = document.getElementById('file-list');
   if (!list || uiLocked) return;
@@ -2773,24 +2806,9 @@ function renderFiles() {
   renderPeopleBar();
   renderActiveFilters();
 
-  const terms = normalizeStr(searchQuery).replace(/#/g, '').split(/\s+/).filter(Boolean);
+  const terms = searchTerms(searchQuery);
 
-  const filtered = vaultData.files.filter((f) => {
-    if (!matchesActiveFilters(f)) return false;
-
-    if (terms.length > 0) {
-      const folderName = vaultData.folders.find(fld => fld.id === f.folderId)?.name || '';
-      const tagsStr = (f.tags || []).join(' ');
-      const secretText = (f.secrets || []).map(s => `${s.label} ${s.masked === false ? s.value : ''}`).join(' ');
-      const noteText = f.kind === 'note' ? (f.content || '') : '';
-      const attachText = (f.attachments || []).map(a => `${a.name || ''} ${a.ocrText || ''}`).join(' ');
-      const ocrStr = f.ocrText || '';
-      const typeLabel = TYPE_BY_ID[getItemTypeId(f)]?.label || '';
-      const haystack = normalizeStr(`${f.name} ${folderName} ${personLabel(f.personId)} ${typeLabel} ${tagsStr} ${secretText} ${noteText} ${attachText} ${ocrStr}`);
-      return terms.every(term => haystack.includes(term));
-    }
-    return true;
-  });
+  const filtered = vaultData.files.filter((f) => matchesActiveFilters(f) && matchesSearchTerms(f, terms));
 
   const countEl = document.getElementById('file-count');
   if (countEl) countEl.textContent = filtered.length;
@@ -2829,6 +2847,187 @@ function renderFiles() {
 
     list.appendChild(section);
   });
+}
+
+// --- LIENS ENTRE ÉLÉMENTS (document ↔ fiche) ---
+let linkIndex = new Map();
+let linkNavStack = [];
+let linkNavigating = false;
+let linkPickerItem = null;
+
+function rebuildLinkIndex() {
+  linkIndex = buildLinkIndex(vaultData.links || []);
+}
+
+const itemById = (id) => vaultData.files.find((f) => f.id === id);
+const itemIconFor = (item) => getFileIcon(item.kind === 'note' ? 'application/x-vault-note' : inferMimeType(item), item);
+
+function openItem(item) {
+  if (item.kind === 'note') openViewNoteModal(item);
+  else openDocumentModal(item);
+}
+
+function navigateToLinked(fromItem, target) {
+  linkNavigating = true;
+  linkNavStack.push(fromItem.id);
+  closeOpenModal();
+  closeViewNoteModal();
+  openItem(target);
+  linkNavigating = false;
+}
+
+function navigateBackFromLink() {
+  const previous = itemById(linkNavStack.pop());
+  if (!previous) return;
+  linkNavigating = true;
+  closeOpenModal();
+  closeViewNoteModal();
+  openItem(previous);
+  linkNavigating = false;
+}
+
+// Ajout : fusion par union d'id avec la version distante (écritures concurrentes depuis un autre appareil)
+async function persistLinks(nextLinks, { mergeRemote = false } = {}) {
+  let links = nextLinks;
+  if (mergeRemote) {
+    try {
+      const remote = await readEncryptedJson('index.json.enc', null);
+      if (remote && Array.isArray(remote.links)) links = mergeLinks(nextLinks, remote.links);
+    } catch (_) { /* hors ligne : on garde la version locale */ }
+  }
+  vaultData.links = links;
+  rebuildLinkIndex();
+  await saveVault();
+}
+
+// Pastilles « icône + nom » : jamais de champ secret
+function renderLinkedSection(container, item) {
+  if (!container) return;
+  container.replaceChildren();
+  const heading = document.createElement('h3');
+  heading.textContent = 'Éléments liés';
+  const chips = document.createElement('div');
+  chips.className = 'linked-chips';
+  const edges = linkIndex.get(item.id) || [];
+  edges.forEach((edge) => {
+    const target = itemById(otherEnd(edge, item.id));
+    const chip = document.createElement('span');
+    chip.className = 'link-chip';
+    const open = document.createElement('button');
+    open.type = 'button';
+    const label = document.createElement('span');
+    label.textContent = target ? `${itemIconFor(target)} ${target.name}` : '⚠ Élément introuvable';
+    const kind = document.createElement('small');
+    kind.textContent = LINK_KINDS[edge.kind] || '';
+    open.append(label, kind);
+    if (target) {
+      open.setAttribute('aria-label', `Ouvrir ${target.name} (${LINK_KINDS[edge.kind]})`);
+      open.onclick = () => navigateToLinked(item, target);
+    } else {
+      open.disabled = true;
+    }
+    const unlink = document.createElement('button');
+    unlink.type = 'button';
+    unlink.textContent = '✕';
+    unlink.title = 'Retirer le lien';
+    unlink.setAttribute('aria-label', `Retirer le lien${target ? ` avec ${target.name}` : ''}`);
+    unlink.onclick = async () => {
+      await persistLinks(removeLink(vaultData.links, edge.id));
+      renderLinkedSection(container, item);
+    };
+    chip.append(open, unlink);
+    chips.appendChild(chip);
+  });
+  if (edges.length === 0) {
+    const none = document.createElement('span');
+    none.className = 'settings-note';
+    none.textContent = 'Aucun élément lié.';
+    chips.appendChild(none);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'settings-actions';
+  if (linkNavStack.length > 0) {
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.textContent = '← Retour';
+    back.onclick = navigateBackFromLink;
+    actions.appendChild(back);
+  }
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.textContent = '🔗 Lier à…';
+  add.onclick = () => openLinkPicker(item, () => renderLinkedSection(container, item));
+  actions.appendChild(add);
+  container.append(heading, chips, actions);
+}
+
+let linkPickerDone = null;
+
+function renderLinkPickerResults() {
+  const list = document.getElementById('link-picker-list');
+  if (!list || !linkPickerItem) return;
+  list.replaceChildren();
+  const terms = searchTerms(document.getElementById('link-picker-search').value);
+  const typeId = document.getElementById('link-picker-type').value;
+  const candidates = unlinkedCandidates(vaultData.files, linkPickerItem.id, vaultData.links)
+    .filter((f) => (typeId === 'all' || getItemTypeId(f) === typeId) && matchesSearchTerms(f, terms))
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fr', { sensitivity: 'base' }))
+    .slice(0, 50);
+  if (candidates.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'otp-history-empty';
+    empty.textContent = 'Aucun élément disponible.';
+    list.appendChild(empty);
+    return;
+  }
+  candidates.forEach((candidate) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'icon-btn';
+    button.style.textAlign = 'left';
+    button.textContent = `${itemIconFor(candidate)} ${candidate.name} — ${TYPE_BY_ID[getItemTypeId(candidate)]?.label || ''}`;
+    button.onclick = async () => {
+      const result = addLink(vaultData.links, linkPickerItem.id, candidate.id, document.getElementById('link-picker-kind').value);
+      if (result.added) await persistLinks(result.links, { mergeRemote: true });
+      const done = linkPickerDone;
+      closeLinkPicker();
+      done?.();
+    };
+    list.appendChild(button);
+  });
+}
+
+function openLinkPicker(item, onDone) {
+  linkPickerItem = item;
+  linkPickerDone = onDone;
+  const kind = document.getElementById('link-picker-kind');
+  const type = document.getElementById('link-picker-type');
+  if (!kind.options.length) Object.entries(LINK_KINDS).forEach(([value, label]) => kind.add(new Option(label, value)));
+  type.replaceChildren(new Option('Tous les types', 'all'), ...DOC_TYPES.map((t) => new Option(`${t.icon} ${t.label}`, t.id)));
+  document.getElementById('link-picker-search').value = '';
+  renderLinkPickerResults();
+  document.getElementById('link-picker-modal').classList.remove('hidden');
+  document.getElementById('link-picker-search').focus();
+}
+
+function closeLinkPicker() {
+  document.getElementById('link-picker-modal')?.classList.add('hidden');
+  document.getElementById('link-picker-list')?.replaceChildren();
+  const search = document.getElementById('link-picker-search');
+  if (search) search.value = '';
+  linkPickerItem = null;
+  linkPickerDone = null;
+}
+
+document.getElementById('link-picker-search')?.addEventListener('input', renderLinkPickerResults);
+document.getElementById('link-picker-type')?.addEventListener('change', renderLinkPickerResults);
+document.getElementById('btn-close-link-picker')?.addEventListener('click', closeLinkPicker);
+
+// Liens orphelins (éléments supprimés ailleurs) : comptage et nettoyage depuis les réglages
+const orphanLinkCount = () => findOrphanLinks(vaultData.links || [], new Set(vaultData.files.map((f) => f.id))).length;
+
+async function cleanOrphanLinks() {
+  await persistLinks(removeOrphanLinks(vaultData.links || [], new Set(vaultData.files.map((f) => f.id))));
 }
 
 // --- MODALE APERÇU PAGE 1 + DÉTAILS + OUVERTURE ---
@@ -2981,6 +3180,7 @@ async function openDocumentModal(fileMeta) {
     }
 
     status.textContent = '';
+    renderLinkedSection(document.getElementById('open-linked'), fileMeta);
     document.getElementById('open-modal')?.classList.remove('hidden');
   } catch (e) {
     status.textContent = 'Erreur : ' + e.message;
@@ -2999,6 +3199,8 @@ function closeFileViewer() {
 
 function closeOpenModal() {
   closeFileViewer();
+  if (!linkNavigating) linkNavStack = [];
+  document.getElementById('open-linked')?.replaceChildren();
   document.getElementById('open-modal')?.classList.add('hidden');
   const previewBox = document.getElementById('preview-container');
   if (previewBox) {
@@ -3127,7 +3329,11 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
     if (suggestions.typeId !== 'fichiers' && type) parts.push(`${type.icon} ${type.label}`);
     if (suggestions.personId) parts.push(`👤 ${personLabel(suggestions.personId)}`);
     const suggestedName = suggestFileName(firstMeta, getPerson(personSelect?.value));
-    if (parts.length === 0 && !suggestedName && !suggestions.folderToCreate) { suggestBox.classList.add('hidden'); return; }
+    // Liens suggérés (institution détectée par OCR) : proposés, jamais créés automatiquement
+    const institution = findBank(firstMeta.ocrText || '');
+    const linkTargets = suggestLinkTargets(institution, vaultData.files, normalizeStr, { excludeId: firstMeta.id })
+      .filter((t) => !(linkIndex.get(firstMeta.id) || []).some((e) => otherEnd(e, firstMeta.id) === t.id));
+    if (parts.length === 0 && !suggestedName && !suggestions.folderToCreate && linkTargets.length === 0) { suggestBox.classList.add('hidden'); return; }
 
     const text = document.createElement('div');
     text.textContent = parts.length > 0 ? `✨ Détecté : ${parts.join(' · ')}` : '✨ Suggestions';
@@ -3159,6 +3365,18 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
       b.onclick = () => { nameInput.value = suggestedName; };
       actions.appendChild(b);
     }
+    linkTargets.forEach((target) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'link-suggest';
+      b.textContent = `🔗 Lier à « ${target.name} » (${institution})`;
+      b.onclick = async () => {
+        const result = addLink(vaultData.links || [], firstMeta.id, target.id, 'relatedTo');
+        if (result.added) await persistLinks(result.links, { mergeRemote: true });
+        renderSuggestBox();
+      };
+      actions.appendChild(b);
+    });
     if (actions.children.length > 0) suggestBox.appendChild(actions);
     suggestBox.classList.remove('hidden');
   };
@@ -3255,7 +3473,11 @@ document.getElementById('btn-close-edit-modal')?.addEventListener('click', () =>
 
 // --- SUPPRESSION PROTÉGÉE ---
 async function deleteFileProtected(fileMeta) {
-  if (!confirm(`Supprimer définitivement "${fileMeta.name}" ?`)) return;
+  const linkedCount = countLinks(vaultData.links || [], fileMeta.id);
+  const linkedWarning = linkedCount > 0
+    ? `\n\nCet élément est lié à ${linkedCount} élément${linkedCount > 1 ? 's' : ''} : ces liens seront supprimés (les éléments liés ne le sont pas).`
+    : '';
+  if (!confirm(`Supprimer définitivement "${fileMeta.name}" ?${linkedWarning}`)) return;
   const status = document.getElementById('vault-status');
   try {
     status.textContent = 'Confirmation requise pour supprimer...';
@@ -3272,6 +3494,8 @@ async function deleteFileProtected(fileMeta) {
       }
     }
     vaultData.files = vaultData.files.filter(item => item.id !== fileMeta.id);
+    vaultData.links = removeLinksForItem(vaultData.links || [], fileMeta.id);
+    rebuildLinkIndex();
     await saveVault();
     renderFiles();
     status.textContent = 'Élément supprimé.';
@@ -3947,10 +4171,13 @@ function openViewNoteModal(noteItem) {
     };
   }
 
+  renderLinkedSection(document.getElementById('view-note-linked'), noteItem);
   document.getElementById('view-note-modal')?.classList.remove('hidden');
 }
 
 function closeViewNoteModal() {
+  if (!linkNavigating) linkNavStack = [];
+  document.getElementById('view-note-linked')?.replaceChildren();
   document.getElementById('view-note-modal')?.classList.add('hidden');
   const secretsContainer = document.getElementById('view-note-secrets');
   if (secretsContainer) secretsContainer.innerHTML = '';

@@ -238,6 +238,14 @@
     .qr-box svg { width: 100%; height: auto; display: block; }
     .setup-guide { font-size: 13px; padding-left: 20px; margin: 10px 0; }
     .mono { font-family: monospace; }
+    .linked-section { margin: 12px 0 4px; }
+    .linked-section h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
+    .linked-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .link-chip { display: inline-flex; align-items: stretch; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); overflow: hidden; max-width: 100%; }
+    .link-chip button { border: none; background: transparent; color: inherit; font: inherit; padding: 6px 10px; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+    .link-chip button:hover { background: var(--surface-hover); }
+    .link-chip small { color: var(--text-muted); margin-left: 4px; }
+    .link-suggest { font-size: 13px; margin-top: 6px; }
 
     .preview-box {
       width: 100%; min-height: 140px; max-height: 44vh; border-radius: 10px;
@@ -801,6 +809,23 @@
     </div>
   </div>
 
+  <!-- MODALE : LIER À… (recherche filtrable par type) -->
+  <div id="link-picker-modal" class="modal-backdrop hidden" style="z-index: 340;" role="dialog" aria-modal="true" aria-labelledby="link-picker-heading">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="link-picker-heading" style="margin:0; font-size:17px;">Lier à…</h2>
+        <button id="btn-close-link-picker" class="icon-btn" aria-label="Fermer">✕</button>
+      </div>
+      <label for="link-picker-kind" style="font-size:12px; color:var(--text-muted);">Type de lien</label>
+      <select id="link-picker-kind" style="margin:4px 0 10px;"></select>
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <input id="link-picker-search" type="search" placeholder="Rechercher un élément…" autocomplete="off" aria-label="Rechercher un élément à lier" />
+        <select id="link-picker-type" aria-label="Filtrer par type"></select>
+      </div>
+      <div id="link-picker-list" class="otp-history-list"></div>
+    </div>
+  </div>
+
   <!-- MODALE : APPAREILS AUTORISÉS -->
   <div id="devices-modal" class="modal-backdrop hidden" style="z-index: 330;" role="dialog" aria-modal="true" aria-labelledby="devices-heading">
     <div class="modal">
@@ -840,6 +865,7 @@
       </div>
       <div id="preview-container" class="preview-box" role="button" tabindex="0" aria-label="Ouvrir l’aperçu complet"></div>
       <div id="file-details-grid" class="details-grid"></div>
+      <div id="open-linked" class="linked-section"></div>
       <div class="modal-actions" style="flex-direction: row;">
         <button id="btn-action-open-app" class="primary full-width">Ouvrir</button>
         <button id="btn-action-download" class="icon-btn" title="Télécharger" aria-label="Télécharger">⬇️</button>
@@ -938,6 +964,7 @@
       <div id="view-note-attachments" class="note-attachments-card hidden"></div>
       <div id="view-note-body" class="markdown-body hidden"></div>
       <div id="view-note-details" class="details-grid"></div>
+      <div id="view-note-linked" class="linked-section"></div>
 
       <div class="modal-actions" style="flex-direction: row; justify-content: flex-end; align-items: center;">
         <div style="display: flex; gap: 6px;">

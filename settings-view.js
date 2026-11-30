@@ -172,7 +172,10 @@ export async function renderSettings(body, ctx) {
       ...(stats.biggest.length ? stats.biggest.map((b) => stat(b.name, formatBytes(b.size))) : [el('p', { class: 'settings-note', text: 'Aucun fichier.' })])),
     quota ? stat('Stockage du navigateur', `${formatBytes(quota.usage)} / ${formatBytes(quota.quota)}`) : null,
     stat('Envois interrompus', String(info.uploads.interrupted)),
-    info.uploads.interrupted ? button('btn-show-interrupted', 'Voir les envois interrompus', () => ctx.actions.showInterrupted()) : null);
+    info.uploads.interrupted ? button('btn-show-interrupted', 'Voir les envois interrompus', () => ctx.actions.showInterrupted()) : null,
+    stat('Liens entre éléments', String(ctx.getLinkStats().total)),
+    stat('Liens orphelins', String(ctx.getLinkStats().orphans)),
+    ctx.getLinkStats().orphans ? button('btn-clean-links', 'Retirer les liens orphelins', act(ctx.actions.cleanOrphanLinks)) : null);
 
   // --- Synchronisation ---
   const syncSection = section('Synchronisation',

@@ -8,6 +8,16 @@ PWA de coffre-fort chiffré, JavaScript vanilla (modules ES), publiée sur GitHu
 - Compte à rebours (`otp.js`) : barre + `mm:ss`, alerte sous 30 s (texte + motif, pas la couleur seule), « Code probablement expiré » à zéro (copie toujours possible). Sans durée détectée : « Reçu il y a X min ». Voir `backend/OTP-SETUP.md` pour la détection côté Scaleway.
 - Historique « Codes récents » : en mémoire uniquement, 10 entrées / 10 min par défaut (5/10/30 min ou désactivé), doublons < 60 s ignorés, codes masqués (re-masquage automatique), purge au verrouillage, à la fermeture et via « Tout effacer ». Seuls les codes reçus application ouverte sont captés.
 
+## Partage de pages d'un PDF
+
+- Dans la visionneuse PDF : « 📤 Pages » ouvre « Partager des pages » : cases sur miniatures (rendues à la demande), saisie `1-3, 5, 8`, « Page courante », « Tout sélectionner ». Les pages sont toujours livrées dans l'ordre du document.
+- Génération avec **pdf-lib** hébergé localement (`vendor/pdf-lib.esm.min.js`) dans un **Web Worker** module (`pdf-worker.js`, logique dans `pdf-core.js`) : `copyPages` puis `save`, sans aucune métadonnée (titre, auteur, producteur, dates). Nom : `NomOriginal_p3-5.pdf` (non contigu : `_p1-3+5+8`).
+- Deux gestes pour conserver l'activation utilisateur : « Préparer » (affiche la taille réelle) puis « Partager » (`navigator.share({ files })`, repli en téléchargement si `canShare` échoue). Toute modification de la sélection ou des options invalide la préparation.
+- Options : filigrane « Copie pour X, date » ; « aplatir en images » (rendu PDF.js → JPEG → PDF : le texte d'origine disparaît réellement, aucun simple rectangle noir) ; « Enregistrer aussi dans le coffre » (la copie est liée à l'original, voir Liens).
+- Rappel au premier usage : le fichier partagé sort du chiffrement du coffre. Mémoire insuffisante : message clair (`explainPdfError`).
+- PDF.js est maintenant hébergé localement (`vendor/pdfjs/`, v4.4.168) ; Tesseract.js et SimpleWebAuthn restent chargés depuis `esm.sh`.
+- Limites : filigrane limité au Latin-1 ; le texte d'un PDF protégé par mot de passe n'est pas géré ; l'aplatissement rend ~1,8× et peut être lent sur de gros PDF.
+
 ## Liens entre éléments
 
 - Index chiffré : `vaultData.links = [{ id, a, b, kind, createdAt }]` (`kind` : `relatedTo` | `proofFor` | `credentialsFor`), table d’arêtes unique sans duplication par élément. Liens non orientés (A-B = B-A), au plus un par paire. Absence de `links` = tableau vide ; `Map<id, arêtes[]>` construite au chargement (`links.js`).

@@ -9,6 +9,7 @@
   "devDependencies": {
     "@playwright/test": "^1.49.0",
     "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.4.168",
     "qrcode-generator": "^2.0.4",
     "vitest": "^2.1.0"
   }

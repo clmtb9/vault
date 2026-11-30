@@ -26,7 +26,9 @@ import { configureUploadQueue, enqueueFiles, showInterruptedUploads, hasActiveUp
 import { createAutoLock } from './auto-lock.js';
 import { loadDeviceSettings, saveDeviceSettings, normalizeDeviceSettings, isSecurityDowngrade, normalizeSharedSettings, OTP_HISTORY_CHOICES } from './settings.js';
 import { expiryStageFor, activeStages } from './expiry.js';
-import { exportableIndex, ocrSummary } from './stats.js';
+import { exportableIndex, ocrSummary, formatBytes } from './stats.js';
+import { parsePageRange, formatPageRange, sharedFileName, watermarkText } from './page-range.js';
+import { extractPdfPages, flattenPdfPages, explainPdfError } from './pdf-share.js';
 import { renderSettings } from './settings-view.js';
 import {
   deviceFingerprint, validateUserEntry, formatUserEntry, normalizeDevices, touchDevice, removeDevice, renameDevice, revocationSteps
@@ -99,6 +101,12 @@ function initBackNavigationGuard() {
   window.history.pushState({ vaultGuard: 'active' }, '');
 
   window.addEventListener('popstate', () => {
+    const pdfShareModal = document.getElementById('pdf-share-modal');
+    if (pdfShareModal && !pdfShareModal.classList.contains('hidden')) {
+      closePdfShare();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
     const linkPickerModal = document.getElementById('link-picker-modal');
     if (linkPickerModal && !linkPickerModal.classList.contains('hidden')) {
       closeLinkPicker();
@@ -944,8 +952,8 @@ refreshLoginMode();
 
 async function getPdfJs() {
   if (!pdfJsLib) {
-    pdfJsLib = await import('https://esm.sh/pdfjs-dist@4.4.168/build/pdf.min.mjs');
-    pdfJsLib.GlobalWorkerOptions.workerSrc = 'https://esm.sh/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
+    pdfJsLib = await import('./vendor/pdfjs/pdf.min.mjs');
+    pdfJsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
   }
   return pdfJsLib;
 }
@@ -1315,7 +1323,7 @@ function addViewerKeys(handler) {
 
 const clampZoom = (z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
 
-async function openPdfViewer(content, toolbar, decBuffer, isCurrent = () => true) {
+async function openPdfViewer(content, toolbar, decBuffer, isCurrent = () => true, fileMeta = null) {
   const pdfjs = await getPdfJs();
   if (!isCurrent()) return;
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(decBuffer.slice(0)) }).promise;
@@ -1367,6 +1375,11 @@ async function openPdfViewer(content, toolbar, decBuffer, isCurrent = () => true
   const zoomLabel = viewerButton('100 %', 'Ajuster à la largeur', () => setZoom(1));
   const zoomInBtn = viewerButton('+', 'Zoom avant', () => setZoom(zoom + ZOOM_STEP));
   toolbar.replaceChildren(zoomOutBtn, zoomLabel, zoomInBtn);
+  if (fileMeta) {
+    toolbar.append(viewerButton('📤 Pages', 'Partager des pages de ce PDF', () => openPdfShare({
+      pdf, decBuffer, fileMeta, getCurrentPage: () => getAnchor()?.page.number || 1
+    })));
+  }
 
   const updateUi = () => {
     zoomLabel.textContent = `${Math.round(zoom * 100)} %`;
@@ -1702,7 +1715,7 @@ async function openFileViewer(fileMeta, mime, decBuffer) {
 
   if (mime === 'application/pdf') {
     try {
-      await openPdfViewer(content, toolbar, decBuffer, () => requestId === viewerRequestId);
+      await openPdfViewer(content, toolbar, decBuffer, () => requestId === viewerRequestId, fileMeta);
     } catch (_) {
       if (requestId !== viewerRequestId) return;
       if (viewerCleanup) { viewerCleanup(); viewerCleanup = null; }
@@ -1958,6 +1971,7 @@ function purgeSensitiveUi() {
   clearOtpHistory();
   closeDevices();
   closeSettings();
+  closePdfShare();
   closeLinkPicker();
   linkNavStack = [];
   closeOpenModal();
@@ -2849,6 +2863,244 @@ function renderFiles() {
   });
 }
 
+// --- PARTAGE DE PAGES D'UN PDF (génération dans un Web Worker, pdf-lib hébergé localement) ---
+const SHARE_NOTICE_KEY = 'vault_share_notice_v1';
+let pdfShare = null;
+
+const shareEl = (id) => document.getElementById(id);
+
+function setShareStatus(message) {
+  shareEl('pdf-share-status').textContent = message;
+}
+
+function invalidatePreparedShare(message = '') {
+  if (!pdfShare) return;
+  pdfShare.prepared = null;
+  shareEl('btn-pdf-share-send').disabled = true;
+  if (message) setShareStatus(message);
+}
+
+function updateShareSelectionUi(source) {
+  if (!pdfShare) return;
+  const pages = [...pdfShare.selected].sort((a, b) => a - b);
+  if (source !== 'range') shareEl('pdf-share-range').value = formatPageRange(pages);
+  shareEl('pdf-share-count').textContent = `${pages.length} page${pages.length > 1 ? 's' : ''} sélectionnée${pages.length > 1 ? 's' : ''} sur ${pdfShare.total}`;
+  pdfShare.checkboxes.forEach((box, page) => {
+    box.checked = pdfShare.selected.has(page);
+    box.closest('.pdf-thumb')?.classList.toggle('selected', box.checked);
+  });
+}
+
+function setShareSelection(pages, source) {
+  if (!pdfShare) return;
+  pdfShare.selected = new Set(pages);
+  updateShareSelectionUi(source);
+  invalidatePreparedShare('Sélection modifiée : préparez à nouveau le fichier.');
+}
+
+async function renderShareThumb(entry) {
+  const state = pdfShare;
+  if (!state || entry.done) return;
+  entry.done = true;
+  try {
+    const page = await state.pdf.getPage(entry.page);
+    if (pdfShare !== state) return;
+    const viewport = page.getViewport({ scale: 0.25 });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    if (pdfShare !== state) { canvas.width = 0; return; }
+    entry.holder.replaceChildren(canvas);
+  } catch (_) {
+    entry.holder.textContent = '—';
+  }
+}
+
+function openPdfShare({ pdf, decBuffer, fileMeta, getCurrentPage }) {
+  closePdfShare();
+  const total = pdf.numPages;
+  pdfShare = { pdf, decBuffer, fileMeta, total, getCurrentPage, selected: new Set(), checkboxes: new Map(), prepared: null, observer: null };
+  const grid = shareEl('pdf-share-thumbs');
+  grid.replaceChildren();
+  const entries = new Map();
+  for (let page = 1; page <= total; page++) {
+    const label = document.createElement('label');
+    label.className = 'pdf-thumb';
+    const holder = document.createElement('div');
+    holder.style.width = '100%';
+    holder.style.minHeight = '56px';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.setAttribute('aria-label', `Page ${page}`);
+    check.addEventListener('change', () => {
+      if (check.checked) pdfShare.selected.add(page); else pdfShare.selected.delete(page);
+      updateShareSelectionUi();
+      invalidatePreparedShare('Sélection modifiée : préparez à nouveau le fichier.');
+    });
+    const text = document.createElement('span');
+    text.textContent = `Page ${page}`;
+    label.append(holder, check, text);
+    grid.appendChild(label);
+    pdfShare.checkboxes.set(page, check);
+    entries.set(label, { page, holder, done: false });
+  }
+  // Miniatures rendues à la demande (un PDF de 200 pages ne génère pas 200 canvas d'un coup)
+  pdfShare.observer = new IntersectionObserver((list) => {
+    list.filter((e) => e.isIntersecting).forEach((e) => renderShareThumb(entries.get(e.target)));
+  }, { root: grid, rootMargin: '200px' });
+  entries.forEach((_, label) => pdfShare.observer.observe(label));
+
+  shareEl('pdf-share-range').value = '';
+  shareEl('pdf-share-recipient').value = '';
+  ['pdf-share-watermark', 'pdf-share-flatten', 'pdf-share-save'].forEach((id) => { shareEl(id).checked = false; });
+  shareEl('pdf-share-save').disabled = false;
+  shareEl('btn-pdf-share-send').disabled = true;
+  setShareStatus('');
+  const needsNotice = !localStorage.getItem(SHARE_NOTICE_KEY);
+  shareEl('pdf-share-notice').classList.toggle('hidden', !needsNotice);
+  shareEl('btn-pdf-share-prepare').disabled = needsNotice;
+  updateShareSelectionUi();
+  shareEl('pdf-share-modal').classList.remove('hidden');
+  shareEl('pdf-share-range').focus();
+}
+
+function closePdfShare() {
+  if (pdfShare?.observer) pdfShare.observer.disconnect();
+  const grid = shareEl('pdf-share-thumbs');
+  grid?.querySelectorAll('canvas').forEach((c) => { c.width = 0; c.height = 0; });
+  grid?.replaceChildren();
+  shareEl('pdf-share-modal')?.classList.add('hidden');
+  if (shareEl('pdf-share-range')) shareEl('pdf-share-range').value = '';
+  if (shareEl('pdf-share-recipient')) shareEl('pdf-share-recipient').value = '';
+  if (shareEl('pdf-share-status')) setShareStatus('');
+  pdfShare = null;
+}
+
+async function preparePdfShare() {
+  const state = pdfShare;
+  if (!state) return;
+  const pages = [...state.selected].sort((a, b) => a - b);
+  if (pages.length === 0) {
+    setShareStatus('Sélectionnez au moins une page.');
+    return;
+  }
+  const prepare = shareEl('btn-pdf-share-prepare');
+  prepare.disabled = true;
+  shareEl('btn-pdf-share-send').disabled = true;
+  try {
+    const watermark = shareEl('pdf-share-watermark').checked ? watermarkText(shareEl('pdf-share-recipient').value) : null;
+    let bytes;
+    if (shareEl('pdf-share-flatten').checked) {
+      bytes = await flattenPdfPages(state.pdf, pages, {
+        watermark,
+        onProgress: (done, count) => setShareStatus(`Rendu des pages en images : ${done}/${count}…`),
+        isCancelled: () => pdfShare !== state
+      });
+    } else {
+      setShareStatus('Génération du PDF…');
+      bytes = await extractPdfPages(state.decBuffer, pages, { watermark });
+    }
+    if (pdfShare !== state) return;
+    const name = sharedFileName(state.fileMeta.name, pages);
+    state.prepared = new File([bytes], name, { type: 'application/pdf' });
+    setShareStatus(`Prêt : ${name} — ${formatBytes(state.prepared.size)}, ${pages.length} page${pages.length > 1 ? 's' : ''}. Touchez « Partager ».`);
+    shareEl('btn-pdf-share-send').disabled = false;
+    shareEl('btn-pdf-share-send').focus();
+  } catch (err) {
+    if (pdfShare === state) setShareStatus(`Préparation impossible : ${explainPdfError(err)}`);
+  } finally {
+    prepare.disabled = false;
+  }
+}
+
+function downloadPreparedShare(file) {
+  const url = createBlobUrl(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.name;
+  document.body.appendChild(a);
+  suspendAutoLock(20000);
+  a.click();
+  a.remove();
+  setTimeout(() => revokeBlobUrl(url), 4000);
+}
+
+// Enregistre la copie dans le coffre et la lie à l'original (si celui-ci est un élément de l'index)
+async function saveSharedCopyToVault(file, original) {
+  const results = await addFilesToVault([file]);
+  const fileId = results?.[0]?.fileId;
+  if (results?.[0]?.ok && fileId && itemById(original.id)) {
+    const link = addLink(vaultData.links || [], original.id, fileId, 'relatedTo');
+    if (link.added) await persistLinks(link.links, { mergeRemote: true });
+  }
+  return Boolean(results?.[0]?.ok);
+}
+
+async function sendPdfShare() {
+  const state = pdfShare;
+  if (!state?.prepared) return;
+  const file = state.prepared;
+  const saveCopy = shareEl('pdf-share-save').checked;
+  let outcome = '';
+  suspendAutoLock();
+  // « Partager » est un second geste : navigator.share exige une activation utilisateur récente
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: file.name });
+      outcome = 'Partagé.';
+    } else {
+      downloadPreparedShare(file);
+      outcome = 'Partage non pris en charge ici : le fichier a été téléchargé.';
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') outcome = 'Partage annulé.';
+    else {
+      downloadPreparedShare(file);
+      outcome = 'Partage impossible : le fichier a été téléchargé.';
+    }
+  }
+  setShareStatus(outcome);
+  if (saveCopy) {
+    try {
+      setShareStatus(`${outcome} Enregistrement dans le coffre…`);
+      const saved = await saveSharedCopyToVault(file, state.fileMeta);
+      if (pdfShare === state) setShareStatus(`${outcome} ${saved ? 'Copie enregistrée dans le coffre.' : 'Enregistrement dans le coffre échoué.'}`);
+    } catch (err) {
+      if (pdfShare === state) setShareStatus(`${outcome} Enregistrement impossible : ${err.message}`);
+    }
+  }
+}
+
+shareEl('btn-close-pdf-share')?.addEventListener('click', closePdfShare);
+shareEl('btn-pdf-share-ack')?.addEventListener('click', () => {
+  try { localStorage.setItem(SHARE_NOTICE_KEY, '1'); } catch (_) {}
+  shareEl('pdf-share-notice').classList.add('hidden');
+  shareEl('btn-pdf-share-prepare').disabled = false;
+});
+shareEl('pdf-share-range')?.addEventListener('input', () => {
+  if (!pdfShare) return;
+  const { pages, error } = parsePageRange(shareEl('pdf-share-range').value, pdfShare.total);
+  if (error) {
+    shareEl('pdf-share-count').textContent = error;
+    return;
+  }
+  setShareSelection(pages, 'range');
+});
+shareEl('btn-pdf-share-current')?.addEventListener('click', () => {
+  if (pdfShare) setShareSelection([...pdfShare.selected, pdfShare.getCurrentPage()]);
+});
+shareEl('btn-pdf-share-all')?.addEventListener('click', () => {
+  if (pdfShare) setShareSelection(Array.from({ length: pdfShare.total }, (_, i) => i + 1));
+});
+shareEl('btn-pdf-share-none')?.addEventListener('click', () => setShareSelection([]));
+shareEl('btn-pdf-share-prepare')?.addEventListener('click', preparePdfShare);
+shareEl('btn-pdf-share-send')?.addEventListener('click', sendPdfShare);
+['pdf-share-watermark', 'pdf-share-flatten', 'pdf-share-recipient'].forEach((id) => {
+  shareEl(id)?.addEventListener('input', () => invalidatePreparedShare('Options modifiées : préparez à nouveau le fichier.'));
+  shareEl(id)?.addEventListener('change', () => invalidatePreparedShare('Options modifiées : préparez à nouveau le fichier.'));
+});
+
 // --- LIENS ENTRE ÉLÉMENTS (document ↔ fiche) ---
 let linkIndex = new Map();
 let linkNavStack = [];
@@ -3068,6 +3320,7 @@ async function openDocumentModal(fileMeta) {
           badge.className = 'preview-badge';
           badge.textContent = `Page 1 / ${pdf.numPages}`;
           previewBox.appendChild(badge);
+          pdf.destroy();
         } catch (_) {
           previewBox.innerHTML = '<span style="font-size:13px; color:var(--text-muted);">📄 Aperçu PDF indisponible</span>';
         }

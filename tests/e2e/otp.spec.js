@@ -120,6 +120,27 @@ test('historique : en mémoire, masqué, re-masquage auto, suppression, purge au
   await expect(page.locator('.otp-history-item')).toHaveCount(0);
 });
 
+test('historique : un code reçu application fermée (notification en attente) est ajouté à l’ouverture', async ({ context }) => {
+  const page = await openPage(context);
+  await page.addInitScript(() => {
+    const otp = {
+      type: 'VAULT_OTP', code: '125658', institution: 'Banque Test', senderEmail: 'no-reply@banque.test',
+      recipientAccount: 'moi@example.com', timestamp: Date.now(), receivedAt: Date.now(), validitySeconds: 420
+    };
+    navigator.serviceWorker.getRegistration = async () => ({ getNotifications: async () => [{ data: otp }, { data: { type: 'VAULT_TEST' } }] });
+  });
+  await unlock(page);
+  await page.click('#btn-otp-history');
+  const items = page.locator('.otp-history-item');
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText('Banque Test');
+  await expect(items).toContainText('✔ Valide');
+  await page.click('#btn-close-otp-history');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.click('#btn-otp-history');
+  await expect(items).toHaveCount(1);
+});
+
 test('historique désactivé : rien n’est conservé', async ({ context }) => {
   const page = await openPage(context);
   await unlock(page);

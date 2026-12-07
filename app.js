@@ -542,12 +542,37 @@ document.getElementById('otp-close-after-copy')?.addEventListener('change', (e) 
   Object.assign(settings, saveDeviceSettings(localStorage, { closeOtpAfterCopy: e.target.checked }));
 });
 
+function isValidOtpPayload(otp) {
+  return !!otp && /^\d{4,8}$/.test(otp.code) && typeof otp.institution === 'string' &&
+    typeof otp.recipientAccount === 'string' && Number.isFinite(otp.timestamp);
+}
+
+// Codes reçus application fermée et jamais ouverts : leurs notifications sont encore affichées, on les ajoute à l'historique
+const recoveredOtpKeys = new Set();
+async function recordPendingOtpNotifications() {
+  if (!('serviceWorker' in navigator) || !settings.otpHistoryMinutes) return;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const notifications = (await registration?.getNotifications()) || [];
+    notifications.forEach((n) => {
+      const otp = n.data;
+      if (otp?.type !== 'VAULT_OTP' || !isValidOtpPayload(otp)) return;
+      const key = `${otp.code}|${otp.senderEmail || ''}|${otp.receivedAt || otp.timestamp}`;
+      if (recoveredOtpKeys.has(key)) return;
+      recoveredOtpKeys.add(key);
+      recordOtp(otp);
+    });
+  } catch (_) { /* historique non critique */ }
+}
+recordPendingOtpNotifications();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') recordPendingOtpNotifications();
+});
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (event) => {
     const { type, id, otp } = event.data || {};
-    if ((type !== 'VAULT_OTP_OPEN' && type !== 'VAULT_OTP_RECEIVED') || !otp ||
-        !/^\d{4,8}$/.test(otp.code) || typeof otp.institution !== 'string' ||
-        typeof otp.recipientAccount !== 'string' || !Number.isFinite(otp.timestamp)) return;
+    if ((type !== 'VAULT_OTP_OPEN' && type !== 'VAULT_OTP_RECEIVED') || !isValidOtpPayload(otp)) return;
     if (type === 'VAULT_OTP_RECEIVED') {
       recordOtp(otp);
       return;

@@ -27,7 +27,7 @@ export const deleteStoredFile = async (id) => { window.__vaultStub.deleted.push(
 export const uploadSingleFile = async () => (window.__hangUpload ? new Promise(() => {}) : {});
 export const uploadFileChunk = async () => ({});
 export const deleteChunks = async () => {};
-export const exportRawMasterKeyB64 = async () => '';
+export const exportRawMasterKeyB64 = async () => window.__masterB64 || '';
 export const s3Delete = async (key) => { window.__vaultStub.deleted.push(key); };
 export const testDeviceConnection = async () => (window.__testConnectionResult || 'ok');
 `;

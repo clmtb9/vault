@@ -8,6 +8,14 @@ PWA de coffre-fort chiffré, JavaScript vanilla (modules ES), publiée sur GitHu
 - Compte à rebours (`otp.js`) : barre + `mm:ss`, alerte sous 30 s (texte + motif, pas la couleur seule), « Code probablement expiré » à zéro (copie toujours possible). Sans durée détectée : « Reçu il y a X min ». Voir `backend/OTP-SETUP.md` pour la détection côté Scaleway.
 - Historique « Codes récents » : en mémoire uniquement, 10 entrées / 10 min par défaut (5/10/30 min ou désactivé), doublons < 60 s ignorés, codes masqués (re-masquage automatique), purge au verrouillage, à la fermeture et via « Tout effacer ». Seuls les codes reçus application ouverte sont captés.
 
+## Lien pour lier un autre appareil
+
+- Réglages → Sécurité → « Lien pour lier un appareil… » (ré-authentification requise). L’application génère un lien `…/index.html#join=…`, son QR code, et un **code à usage unique** `XXXXX-XXXXX` (10 caractères, ≈ 49 bits) à transmettre **par un autre canal** que le lien.
+- La Clé Maître est chiffrée en AES-GCM avec une clé dérivée du code (PBKDF2, 600 000 itérations) dans `join-link.js`. Elle n’apparaît jamais en clair dans le lien, qui vit dans le fragment d’URL (jamais envoyé au serveur ni en `Referer`) ; l’expiration (15 min) est authentifiée dans le chiffrement.
+- Sur le nouvel appareil, l’ouverture du lien affiche « Ajouter un appareil » avec un champ de code ; le fragment est retiré de l’URL et la charge utile reste en mémoire. Une fois le code validé, la Clé Maître préremplit (champ masqué) les onglets PC et Mobile ; il reste à choisir le PIN / créer la clé biométrique.
+- Le lien et le code sont effacés à la fermeture de la fenêtre, à l’expiration et au verrouillage ; la copie du lien suit l’effacement automatique du presse-papiers.
+- Limites : le lien n’est pas révocable avant son expiration (l’expiration est appliquée côté client) ; il **ne donne aucun accès au serveur** — le nouvel appareil doit toujours être autorisé (`ALLOWED_USERS_JSON` pour un PC, enregistrement de la passkey pour un mobile).
+
 ## Aperçu pendant l'import
 
 - Envoi en cours : bouton « 👁 Voir le document » sur le voile de progression (le voile est alors masqué) et « 👁 » sur chaque ligne du panneau d'envois. Le fichier local est lu directement, sans passer par le coffre ; l'envoi continue en arrière-plan.

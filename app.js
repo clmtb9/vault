@@ -31,6 +31,9 @@ import { parsePageRange, formatPageRange, sharedFileName, watermarkText } from '
 import { extractPdfPages, flattenPdfPages, explainPdfError } from './pdf-share.js';
 import { renderSettings } from './settings-view.js';
 import {
+  generateJoinCode, formatJoinCode, createJoinPayload, openJoinPayload, isJoinExpired, buildJoinLink, extractJoinPayload
+} from './join-link.js';
+import {
   deviceFingerprint, validateUserEntry, formatUserEntry, normalizeDevices, touchDevice, removeDevice, renameDevice, revocationSteps
 } from './devices.js';
 import qrcode from './vendor/qrcode.mjs';
@@ -110,6 +113,12 @@ function initBackNavigationGuard() {
     const linkPickerModal = document.getElementById('link-picker-modal');
     if (linkPickerModal && !linkPickerModal.classList.contains('hidden')) {
       closeLinkPicker();
+      window.history.pushState({ vaultGuard: 'active' }, '');
+      return;
+    }
+    const joinLinkModal = document.getElementById('join-link-modal');
+    if (joinLinkModal && !joinLinkModal.classList.contains('hidden')) {
+      closeJoinLink();
       window.history.pushState({ vaultGuard: 'active' }, '');
       return;
     }
@@ -2069,6 +2078,7 @@ function purgeSensitiveUi() {
   closeOtpHistory();
   clearOtpHistory();
   closeDevices();
+  closeJoinLink();
   closeSettings();
   closePdfShare();
   closeLinkPicker();
@@ -2343,6 +2353,7 @@ const settingsContext = {
   actions: {
     cleanOrphanLinks: cleanOrphanLinks,
     openDevices: () => openDevices(),
+    openJoinLink,
     showMasterKey: showMasterKeyBackup,
     changePin: async () => {
       try {
@@ -2497,6 +2508,101 @@ function closeDevices() {
 }
 
 document.getElementById('btn-close-devices')?.addEventListener('click', closeDevices);
+
+// --- LIEN POUR LIER UN AUTRE APPAREIL (génération) ---
+let joinLinkTimer = null;
+let joinLinkCurrent = null;
+
+function closeJoinLink() {
+  clearInterval(joinLinkTimer);
+  joinLinkTimer = null;
+  joinLinkCurrent = null;
+  document.getElementById('join-link-modal')?.classList.add('hidden');
+  ['join-link-qr', 'join-link-code'].forEach((id) => document.getElementById(id)?.replaceChildren());
+  const url = document.getElementById('join-link-url');
+  if (url) url.value = '';
+  ['join-link-remaining', 'join-link-status'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = '';
+  });
+}
+
+function expireJoinLink() {
+  clearInterval(joinLinkTimer);
+  joinLinkTimer = null;
+  joinLinkCurrent = null;
+  document.getElementById('join-link-url').value = '';
+  ['join-link-qr', 'join-link-code'].forEach((id) => document.getElementById(id)?.replaceChildren());
+  document.getElementById('join-link-remaining').textContent = 'expiré';
+  document.getElementById('join-link-status').textContent = 'Lien expiré. Cliquez sur « Nouveau lien » pour en générer un autre.';
+}
+
+async function renderJoinLink() {
+  const status = document.getElementById('join-link-status');
+  const remaining = document.getElementById('join-link-remaining');
+  status.textContent = 'Chiffrement du lien…';
+  const code = generateJoinCode();
+  const { payload, expiresAt } = await createJoinPayload(await exportRawMasterKeyB64(), code);
+  const link = buildJoinLink(location.origin + location.pathname, payload);
+  joinLinkCurrent = { link, expiresAt };
+
+  document.getElementById('join-link-url').value = link;
+  document.getElementById('join-link-code').textContent = formatJoinCode(code);
+  document.getElementById('btn-join-share').classList.toggle('hidden', !navigator.share);
+  const qrBox = document.getElementById('join-link-qr');
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(link);
+    qr.make();
+    qrBox.innerHTML = qr.createSvgTag({ scalable: true, margin: 0, cellSize: 4 });
+  } catch (_) {
+    qrBox.textContent = 'QR code indisponible : copiez le lien.';
+  }
+
+  const tick = () => {
+    const left = expiresAt - Date.now();
+    if (left <= 0) { expireJoinLink(); return; }
+    remaining.textContent = `expire dans ${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}`;
+  };
+  clearInterval(joinLinkTimer);
+  tick();
+  joinLinkTimer = setInterval(tick, 1000);
+  status.textContent = '';
+}
+
+async function openJoinLink() {
+  try {
+    await reauthenticate();
+    document.getElementById('join-link-modal').classList.remove('hidden');
+    await renderJoinLink();
+    settingsState.securityMessage = '';
+  } catch (err) {
+    closeJoinLink();
+    settingsState.securityMessage = `Lien non généré : ${err.message}`;
+  }
+}
+
+document.getElementById('btn-close-join-link')?.addEventListener('click', closeJoinLink);
+document.getElementById('btn-join-regenerate')?.addEventListener('click', () => {
+  renderJoinLink().catch((err) => {
+    closeJoinLink();
+    settingsState.securityMessage = `Lien non généré : ${err.message}`;
+  });
+});
+document.getElementById('btn-join-copy')?.addEventListener('click', async (e) => {
+  if (!joinLinkCurrent) return;
+  const ok = await copyToClipboard(joinLinkCurrent.link, e.currentTarget, 'Copié ✓');
+  document.getElementById('join-link-status').textContent = ok ? 'Lien copié (effacé du presse-papiers selon vos réglages).' : 'Copie impossible : sélectionnez le lien manuellement.';
+});
+document.getElementById('btn-join-share')?.addEventListener('click', async () => {
+  if (!joinLinkCurrent) return;
+  try {
+    suspendAutoLock();
+    await navigator.share({ title: 'Lier un appareil au coffre', url: joinLinkCurrent.link });
+  } catch (err) {
+    if (err.name !== 'AbortError') document.getElementById('join-link-status').textContent = 'Partage impossible : copiez le lien.';
+  }
+});
 
 // --- RECHERCHE ---
 document.getElementById('search-input').oninput = (e) => {
@@ -5252,6 +5358,63 @@ document.getElementById('tab-setup-mobile').onclick = () => {
   document.getElementById('panel-setup-pc').classList.add('hidden');
 };
 
+// --- LIEN POUR LIER CET APPAREIL (réception) : le fragment est retiré de l'URL, la charge utile reste en mémoire ---
+let incomingJoinPayload = null;
+
+function captureJoinLink() {
+  const payload = extractJoinPayload(location.hash);
+  if (!payload) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!uiLocked) return;
+  incomingJoinPayload = payload;
+  document.getElementById('login-view')?.classList.add('hidden');
+  document.getElementById('setup-view')?.classList.remove('hidden');
+  document.getElementById('join-incoming')?.classList.remove('hidden');
+  const status = document.getElementById('join-incoming-status');
+  status.textContent = '';
+  try {
+    if (isJoinExpired(payload)) {
+      incomingJoinPayload = null;
+      status.textContent = 'Ce lien a expiré. Générez-en un nouveau depuis un appareil déjà lié.';
+    }
+  } catch (err) {
+    incomingJoinPayload = null;
+    status.textContent = err.message;
+  }
+  document.getElementById('join-code-input')?.focus();
+}
+captureJoinLink();
+window.addEventListener('hashchange', captureJoinLink);
+
+document.getElementById('btn-join-open').onclick = async (e) => {
+  const button = e.currentTarget;
+  const input = document.getElementById('join-code-input');
+  const status = document.getElementById('join-incoming-status');
+  if (!incomingJoinPayload) {
+    status.textContent = status.textContent || 'Aucun lien valide en attente.';
+    return;
+  }
+  button.disabled = true;
+  status.textContent = 'Déchiffrement…';
+  try {
+    const masterB64 = await openJoinPayload(incomingJoinPayload, input.value);
+    ['pc-master-key-input', 'master-key-input'].forEach((id) => {
+      const field = document.getElementById(id);
+      field.type = 'password';
+      field.value = masterB64;
+    });
+    incomingJoinPayload = null;
+    input.value = '';
+    document.getElementById('join-incoming').classList.add('hidden');
+    document.getElementById('setup-status').textContent = 'Clé Maître reçue et préremplie (masquée). Terminez la configuration dans l’onglet PC ou Mobile.';
+  } catch (err) {
+    if (err.code === 'expired' || err.code === 'invalid') incomingJoinPayload = null;
+    status.textContent = err.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+
 function renderUserEntryQr(json) {
   const box = document.getElementById('pc-qr');
   if (!box) return;
@@ -5343,6 +5506,7 @@ document.getElementById('btn-bind-master').onclick = async () => {
     const masterB64 = document.getElementById('master-key-input').value.trim();
     if (!masterB64) throw new Error('Renseignez la Clé Maître.');
     await bindMasterKey(masterB64, (msg) => { status.textContent = msg; });
+    document.getElementById('master-key-input').value = '';
     status.textContent = 'Appareil lié avec succès ! Vous pouvez revenir et déverrouiller.';
   } catch (e) {
     status.textContent += ' -> ÉCHEC : ' + e.message;

@@ -1321,6 +1321,7 @@ async function runAfterUnlockTasks() {
 // --- VISIONNEUSE PLEIN ÉCRAN : PDF multi-pages + zoom, images, lecteur audio / vidéo ---
 let viewerCleanup = null;
 let viewerRequestId = 0;
+let transientPreview = null;
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 0.25;
@@ -1400,7 +1401,7 @@ async function openPdfViewer(content, toolbar, decBuffer, isCurrent = () => true
   const zoomLabel = viewerButton('100 %', 'Ajuster à la largeur', () => setZoom(1));
   const zoomInBtn = viewerButton('+', 'Zoom avant', () => setZoom(zoom + ZOOM_STEP));
   toolbar.replaceChildren(zoomOutBtn, zoomLabel, zoomInBtn);
-  if (fileMeta) {
+  if (fileMeta && !fileMeta.localPreview) {
     toolbar.append(viewerButton('📤 Pages', 'Partager des pages de ce PDF', () => openPdfShare({
       pdf, decBuffer, fileMeta, getCurrentPage: () => getAnchor()?.page.number || 1
     })));
@@ -1769,6 +1770,48 @@ async function openFileViewer(fileMeta, mime, decBuffer) {
 const normalizeStr = (str) =>
   (str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
+// Aperçu d'un document hors fiche (import en cours, classement) : URL propre à la visionneuse,
+// révoquée à sa fermeture ; l'URL de la fiche ouverte dessous (le cas échéant) est restaurée.
+function releaseTransientPreview() {
+  if (!transientPreview) return;
+  const { url, previous } = transientPreview;
+  transientPreview = null;
+  revokeBlobUrl(url);
+  if (currentPreviewUrl === url) currentPreviewUrl = previous;
+}
+
+async function previewBuffer(fileMeta, mime, buffer) {
+  releaseTransientPreview();
+  const url = createBlobUrl(new Blob([buffer], { type: mime }));
+  transientPreview = { url, previous: currentPreviewUrl };
+  currentPreviewUrl = url;
+  await openFileViewer(fileMeta, mime, buffer);
+}
+
+// Fichier local pas encore (ou en cours d'être) enregistré : lecture directe, sans passer par le coffre
+async function previewLocalFile(file) {
+  try {
+    const mime = inferMimeType({ name: file.name, type: file.type });
+    await previewBuffer({ name: file.name, localPreview: true }, mime, await file.arrayBuffer());
+  } catch (err) {
+    document.getElementById('vault-status').textContent = 'Aperçu impossible : ' + err.message;
+  }
+}
+
+async function previewVaultFile(fileMeta) {
+  const status = document.getElementById('vault-status');
+  try {
+    showLoadingOverlay(`Déchiffrement de ${fileMeta.name}...`);
+    const buffer = await downloadDecryptedFile(fileMeta.id, fileMeta);
+    hideLoadingOverlay();
+    await previewBuffer(fileMeta, inferMimeType(fileMeta), buffer);
+  } catch (err) {
+    status.textContent = 'Aperçu impossible : ' + err.message;
+  } finally {
+    hideLoadingOverlay();
+  }
+}
+
 const parseTagsInput = (rawStr) => {
   const seen = new Set();
   return (rawStr || '')
@@ -2046,7 +2089,7 @@ function purgeSensitiveUi() {
   [
     'file-list', 'people-bar', 'folders-bar', 'active-filters', 'vault-status', 'file-details-grid', 'preview-container',
     'view-note-secrets', 'view-note-attachments', 'view-note-body', 'view-note-details', 'view-note-banner',
-    'note-secrets-editor', 'note-attachments-editor', 'edit-file-suggest', 'manage-entity-info',
+    'note-secrets-editor', 'note-attachments-editor', 'edit-file-suggest', 'edit-file-preview', 'manage-entity-info',
     'edit-file-person', 'edit-file-type', 'edit-file-folder', 'note-person-select', 'note-folder-select',
     'otp-code', 'otp-institution', 'otp-sender', 'otp-account', 'otp-time', 'otp-status', 'quick-fill-toast'
   ].forEach((id) => document.getElementById(id)?.replaceChildren());
@@ -2056,8 +2099,6 @@ function purgeSensitiveUi() {
   });
   const noteTitle = document.getElementById('view-note-title');
   if (noteTitle) noteTitle.textContent = 'CATÉGORIE';
-  const count = document.getElementById('file-count');
-  if (count) count.textContent = '0';
   const searchInput = document.getElementById('search-input');
   if (searchInput) searchInput.value = '';
   window.getSelection?.()?.removeAllRanges();
@@ -2888,9 +2929,6 @@ function renderFiles() {
 
   const filtered = vaultData.files.filter((f) => matchesActiveFilters(f) && matchesSearchTerms(f, terms));
 
-  const countEl = document.getElementById('file-count');
-  if (countEl) countEl.textContent = filtered.length;
-
   if (filtered.length === 0) {
     list.innerHTML = `<div class="empty-state">Aucun document ou note trouvé.</div>`;
     return;
@@ -3509,6 +3547,7 @@ async function openDocumentModal(fileMeta) {
 function closeFileViewer() {
   viewerRequestId++;
   if (viewerCleanup) { viewerCleanup(); viewerCleanup = null; }
+  releaseTransientPreview();
   document.getElementById('file-viewer-modal')?.classList.add('hidden');
   document.getElementById('file-viewer-content')?.replaceChildren();
   document.getElementById('file-viewer-toolbar')?.replaceChildren();
@@ -3557,6 +3596,29 @@ function openEditFileModal(targetOrList, isNewUpload = false) {
   } else {
     nameWrap?.classList.remove('hidden');
     if (nameInput) nameInput.value = firstMeta.name;
+  }
+
+  // Aperçu des nouveaux documents pour pouvoir les classer en connaissance de cause
+  const previewList = document.getElementById('edit-file-preview');
+  if (previewList) {
+    previewList.replaceChildren();
+    (isNewUpload ? targets : []).forEach((meta) => {
+      const row = document.createElement('div');
+      row.className = 'edit-preview-row';
+      const label = document.createElement('span');
+      label.textContent = isBatch ? meta.name : 'Aperçu du document';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '👁 Voir';
+      btn.setAttribute('aria-label', `Voir ${meta.name}`);
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try { await previewVaultFile(meta); } finally { btn.disabled = false; }
+      };
+      row.append(label, btn);
+      previewList.appendChild(row);
+    });
+    previewList.classList.toggle('hidden', previewList.children.length === 0);
   }
 
   const tagsInput = document.getElementById('edit-file-tags');
@@ -5106,7 +5168,8 @@ configureUploadQueue({
     if (uiLocked) return;
     const entries = results.map((r) => vaultData.files.find((f) => f.id === r.fileId)).filter(Boolean);
     if (entries.length > 0) openEditFileModal(entries, true);
-  }
+  },
+  onPreview: (file) => { if (!uiLocked) previewLocalFile(file); }
 });
 
 async function addFilesToVault(files) {

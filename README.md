@@ -8,6 +8,12 @@ PWA de coffre-fort chiffré, JavaScript vanilla (modules ES), publiée sur GitHu
 - Compte à rebours (`otp.js`) : barre + `mm:ss`, alerte sous 30 s (texte + motif, pas la couleur seule), « Code probablement expiré » à zéro (copie toujours possible). Sans durée détectée : « Reçu il y a X min ». Voir `backend/OTP-SETUP.md` pour la détection côté Scaleway.
 - Historique « Codes récents » : en mémoire uniquement, 10 entrées / 10 min par défaut (5/10/30 min ou désactivé), doublons < 60 s ignorés, codes masqués (re-masquage automatique), purge au verrouillage, à la fermeture et via « Tout effacer ». Seuls les codes reçus application ouverte sont captés.
 
+## Aperçu pendant l'import
+
+- Envoi en cours : bouton « 👁 Voir le document » sur le voile de progression (le voile est alors masqué) et « 👁 » sur chaque ligne du panneau d'envois. Le fichier local est lu directement, sans passer par le coffre ; l'envoi continue en arrière-plan.
+- Classement d'un nouveau document (ou d'un lot) : bouton « 👁 Voir » par document, qui déchiffre et ouvre la visionneuse par-dessus la fenêtre de classement.
+- L'URL en clair créée pour l'aperçu est révoquée à la fermeture de la visionneuse (et au verrouillage). L'aperçu local n'offre pas « 📤 Pages » (le document n'est pas encore dans le coffre).
+
 ## Partage de pages d'un PDF
 
 - Dans la visionneuse PDF : « 📤 Pages » ouvre « Partager des pages » : cases sur miniatures (rendues à la demande), saisie `1-3, 5, 8`, « Page courante », « Tout sélectionner ». Les pages sont toujours livrées dans l'ordre du document.

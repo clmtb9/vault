@@ -121,10 +121,11 @@
 
     .topbar {
       display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 10px;
       padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--border);
     }
     .topbar-left { display: flex; align-items: center; gap: 10px; }
-    .topbar-actions { display: flex; gap: 8px; }
+    .topbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
     .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
     .search-wrapper { position: relative; flex: 1; }
@@ -600,6 +601,12 @@
       background: rgba(20,20,20,0.75); color: #fff; border: 1px solid rgba(255,255,255,0.25);
     }
 
+    body:has(#file-viewer-modal:not(.hidden)) #upload-queue-panel { display: none; }
+    .edit-preview-list { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
+    .edit-preview-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+    .edit-preview-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .edit-preview-row button { flex-shrink: 0; padding: 4px 10px; font-size: 12px; }
+
     .note-ocr-status { margin-top: 8px; padding: 8px 10px; border-radius: 9px; font-size: 12px; background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-muted); }
     .note-ocr-status[data-kind="done"] { color: var(--text); border-color: var(--accent); }
     .note-ocr-status[data-kind="error"] { color: var(--danger); background: var(--danger-bg); border-color: transparent; }
@@ -742,7 +749,6 @@
       <div class="topbar">
         <div class="topbar-left">
           <h1 style="font-size: 20px;">Mes documents</h1>
-          <span id="file-count" style="font-size:12px; color:var(--text-muted); background:var(--surface); border:1px solid var(--border); padding:2px 8px; border-radius:999px;">0</span>
         </div>
         <div class="topbar-actions">
           <button id="btn-otp-history" class="icon-btn" title="Codes 2FA reçus récemment">🔢 Codes récents</button>
@@ -957,6 +963,7 @@
         <label style="font-size:12px; color:var(--text-muted);">Nom du fichier</label>
         <input id="edit-file-name" type="text" style="margin: 4px 0 12px;" />
       </div>
+      <div id="edit-file-preview" class="edit-preview-list hidden"></div>
       <div id="edit-file-suggest" class="suggest-box hidden" role="status"></div>
       <div class="edit-grid-2">
         <div>
@@ -1109,6 +1116,7 @@
       <div class="upload-overlay-bar"><div id="upload-overlay-fill" class="upload-overlay-fill"></div></div>
       <div id="upload-overlay-pct" class="upload-overlay-pct"></div>
     </div>
+    <button type="button" id="btn-upload-overlay-preview" class="upload-overlay-hide">👁 Voir le document</button>
     <button type="button" id="btn-upload-overlay-hide" class="upload-overlay-hide">Continuer en arrière-plan</button>
   </div>
 

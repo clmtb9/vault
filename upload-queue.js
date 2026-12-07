@@ -11,7 +11,8 @@ const STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 let handlers = {
   onFileDone: async () => {},
-  onBatchDone: () => {}
+  onBatchDone: () => {},
+  onPreview: () => {}
 };
 
 export function configureUploadQueue(h) {
@@ -157,6 +158,7 @@ function renderItem(item) {
   if (item.renderedStatus !== item.status) {
     item.renderedStatus = item.status;
     actions.replaceChildren();
+    if (item.status !== 'cancelled') actions.appendChild(button('👁', 'Voir le document', () => previewItem(item)));
     if (item.status === 'error' && !item.context?.silent) actions.appendChild(button('↻ Réessayer', 'Réessayer cet envoi', () => retryItem(item)));
     if (item.status !== 'done' && item.status !== 'finalizing') {
       actions.appendChild(button('✕', 'Annuler cet envoi', () => cancelItem(item)));
@@ -178,6 +180,14 @@ function scheduleRender(item) {
 const ACTIVE_STATUSES = ['queued', 'uploading', 'finalizing'];
 const wave = new Set();
 let overlayDismissed = false;
+let overlayCurrent = null;
+
+// Le voile est masqué pour laisser la visionneuse visible ; l'envoi continue en arrière-plan
+function previewItem(item) {
+  overlayDismissed = true;
+  refreshOverlay();
+  handlers.onPreview(item.file);
+}
 
 function refreshOverlay() {
   const overlay = document.getElementById('upload-overlay');
@@ -185,6 +195,7 @@ function refreshOverlay() {
   const active = items.filter((i) => ACTIVE_STATUSES.includes(i.status));
   if (active.length === 0) {
     wave.clear();
+    overlayCurrent = null;
     overlayDismissed = false;
     overlay.classList.add('hidden');
     document.getElementById('upload-queue-panel')?.classList.remove('behind-overlay');
@@ -199,6 +210,7 @@ function refreshOverlay() {
   const total = counted.reduce((sum, i) => sum + i.file.size, 0) || 1;
   const loaded = counted.reduce((sum, i) => sum + (i.status === 'done' || i.status === 'finalizing' ? i.file.size : i.loaded), 0);
   const current = active.find((i) => i.status === 'uploading') || active[0];
+  overlayCurrent = current;
   const position = counted.filter((i) => i.status === 'done').length + 1;
   const prefix = counted.length > 1 ? `(${Math.min(position, counted.length)}/${counted.length}) ` : '';
   const verb = current.status === 'finalizing' ? 'Chiffrement et indexation de' : 'Envoi de';
@@ -211,6 +223,10 @@ function refreshOverlay() {
   if (fill) fill.style.width = `${ratio * 100}%`;
   if (pct) pct.textContent = `${Math.floor(ratio * 100)} % · ${formatSize(loaded)} / ${formatSize(total)}`;
 }
+
+document.getElementById('btn-upload-overlay-preview')?.addEventListener('click', () => {
+  if (overlayCurrent) previewItem(overlayCurrent);
+});
 
 document.getElementById('btn-upload-overlay-hide')?.addEventListener('click', () => {
   overlayDismissed = true;

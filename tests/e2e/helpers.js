@@ -24,7 +24,7 @@ export const readEncryptedJson = async () => JSON.parse(JSON.stringify(window.__
 export const writeEncryptedJson = async (key, data) => { window.__vaultStub.writes.push(JSON.parse(JSON.stringify(data))); window.__vaultIndex = JSON.parse(JSON.stringify(data)); };
 export const downloadDecryptedFile = async () => (window.__fileBytes ? new Uint8Array(window.__fileBytes).buffer : new ArrayBuffer(8));
 export const deleteStoredFile = async (id) => { window.__vaultStub.deleted.push(id); };
-export const uploadSingleFile = async () => ({});
+export const uploadSingleFile = async () => (window.__hangUpload ? new Promise(() => {}) : {});
 export const uploadFileChunk = async () => ({});
 export const deleteChunks = async () => {};
 export const exportRawMasterKeyB64 = async () => '';

@@ -394,6 +394,8 @@ export function purgeUploadUi() {
   interruptedRows.forEach((r) => unmountRow(r));
   interruptedRows = [];
   refreshOverlay();
+  const overlayText = document.getElementById('upload-overlay-text');
+  if (overlayText && !items.some((i) => ACTIVE_STATUSES.includes(i.status))) overlayText.textContent = 'Envoi…';
 }
 
 function removeItem(item) {
@@ -441,6 +443,17 @@ async function cancelItem(item) {
     await deleteChunks(item.fileId, new Set([...item.done, ...item.touched]));
   }
   renderInterruptedRows();
+}
+
+// Verrouillage forcé : interrompt les envois sans supprimer les blocs déjà envoyés (la progression enregistrée permet de reprendre)
+export function abortAllUploads() {
+  for (const item of [...items]) {
+    if (!ACTIVE_STATUSES.includes(item.status)) continue;
+    item.status = 'cancelled';
+    item.controller?.abort();
+    removeItem(item);
+    finishItem(item, { ok: false, cancelled: true });
+  }
 }
 
 function createItem(file, context) {

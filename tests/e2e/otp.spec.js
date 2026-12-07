@@ -17,7 +17,7 @@ test('copie sans espaces, retour visuel, effacement après 30 s', async ({ conte
   await expect(page.locator('#otp-status')).toHaveText('Copié ✓ — effacement dans 30 s');
   expect(await readClipboard(page)).toBe('123456');
   await page.clock.runFor('00:31');
-  expect(await readClipboard(page)).toBe('');
+  await expect.poll(() => readClipboard(page)).toBe('');
 });
 
 test('toucher le code le copie ; effacement = min(30 s, expiration) ; ne touche pas un autre contenu', async ({ context }) => {

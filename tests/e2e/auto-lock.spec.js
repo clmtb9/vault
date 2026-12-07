@@ -99,3 +99,20 @@ test('le verrouillage d’un onglet verrouille les autres', async ({ context }) 
   await expect(b.locator('#login-view')).toBeVisible();
   await expect(b.locator('#login-status')).toContainText('autre onglet');
 });
+
+test('envoi bloqué au verrouillage : la clé est quand même effacée après 60 s', async ({ context }) => {
+  const page = await openPage(context);
+  await page.addInitScript(() => { window.__hangUpload = true; });
+  await page.clock.install();
+  await page.goto('/index.html');
+  await page.fill('#login-pin-input', '1234');
+  await page.click('#btn-unlock-pin');
+  await expect(page.locator('#vault-view')).toBeVisible();
+  await page.setInputFiles('#file-input', { name: 'ENVOI-SECRET.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await page.evaluate(() => document.getElementById('btn-lock-manual').click());
+  await expect(page.locator('#login-view')).toBeVisible();
+  expect(await page.evaluate(() => window.__vaultStub.lockCalls)).toBe(0);
+  await page.clock.runFor('01:05');
+  expect(await page.evaluate(() => window.__vaultStub.lockCalls)).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.innerHTML)).not.toContain('ENVOI-SECRET');
+});

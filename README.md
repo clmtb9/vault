@@ -49,7 +49,8 @@ PWA de coffre-fort chiffré, JavaScript vanilla (modules ES), publiée sur GitHu
 - Logique dans `auto-lock.js` (horloge injectée, testée avec Vitest) ; branchement dans `app.js` (`lockNow`).
 - Au retour d’arrière-plan, la comparaison d’horloge est faite avant tout réaffichage. Verrouillage aussi si l’horloge recule de plus de 2 s.
 - Exceptions : lecture audio/vidéo, modale 2FA ouverte, prompts système (sélecteur de fichiers, partage, téléchargement : drapeau `suspend`, 2 min max).
-- Envoi en cours : l’écran de verrouillage est affiché et le contenu retiré du DOM, mais la clé n’est effacée qu’une fois la file d’envois terminée.
+- Envoi en cours : l’écran de verrouillage est affiché et le contenu retiré du DOM, mais la clé n’est effacée qu’une fois la file d’envois terminée, **au plus 60 s** après le verrouillage. Passé ce délai (par exemple hors ligne), les envois sont interrompus (progression conservée, reprise possible) et la clé est effacée.
+- Les lectures et écritures de l’index sont sérialisées ; un rechargement (« Synchroniser », ajout de fichiers) est ignoré tant qu’un envoi, une indexation ou une écriture est en cours, pour ne jamais perdre une entrée en cours d’enregistrement.
 - Purge : clé maître, index, caches de recherche, visionneuses/modales fermées, PDF.js détruit, `revokeObjectURL` sur tous les blobs, canvas vidés, champs vidés, contenu sensible retiré du DOM, presse-papiers vidé (meilleur effort).
 - `BroadcastChannel('vault-lock')` verrouille tous les onglets.
 - Recouvrement opaque synchrone sur `visibilitychange`→hidden et `pagehide`. Option séparée (désactivée par défaut) : flou à la perte de focus sur PC.

@@ -22,7 +22,7 @@ import {
   testDeviceConnection,
   deleteDeviceKey
 } from './vault-core.js';
-import { configureUploadQueue, enqueueFiles, showInterruptedUploads, hasActiveUploads, onUploadsIdle, purgeUploadUi, uploadSummary } from './upload-queue.js';
+import { configureUploadQueue, enqueueFiles, showInterruptedUploads, hasActiveUploads, onUploadsIdle, purgeUploadUi, uploadSummary, abortAllUploads } from './upload-queue.js';
 import { createAutoLock } from './auto-lock.js';
 import { loadDeviceSettings, saveDeviceSettings, normalizeDeviceSettings, isSecurityDowngrade, normalizeSharedSettings, OTP_HISTORY_CHOICES } from './settings.js';
 import { expiryStageFor, activeStages } from './expiry.js';
@@ -1776,8 +1776,29 @@ function inferMimeType(fileMeta) {
   return EXTENSION_MIME_TYPES[ext] || 'application/octet-stream';
 }
 
-async function loadVault() {
-  const raw = await readEncryptedJson('index.json.enc', { folders: [], files: [] });
+// Les lectures/écritures de l'index sont sérialisées ; un rechargement ne remplace jamais vaultData pendant une écriture,
+// un envoi ou une indexation (sinon une entrée en cours d'enregistrement serait perdue).
+let vaultOpChain = Promise.resolve();
+let pendingSaves = 0;
+const queueVaultOp = (fn) => {
+  const run = vaultOpChain.then(fn, fn);
+  vaultOpChain = run.catch(() => {});
+  return run;
+};
+const vaultBusy = () => pendingSaves > 0 || hasActiveUploads() || isOcrIndexing;
+
+async function loadVault({ ifIdle = false } = {}) {
+  if (ifIdle && vaultBusy()) return false;
+  return queueVaultOp(async () => {
+    if (ifIdle && vaultBusy()) return false;
+    const raw = await readEncryptedJson('index.json.enc', { folders: [], files: [] });
+    if (ifIdle && vaultBusy()) return false;
+    applyLoadedVault(raw);
+    return true;
+  });
+}
+
+function applyLoadedVault(raw) {
   if (Array.isArray(raw)) {
     vaultData = { folders: [], files: raw.map(f => ({ ...f, folderId: null, tags: [] })), people: [] };
   } else {
@@ -1806,13 +1827,21 @@ async function loadVault() {
 async function saveVault() {
   // Évite d'écraser l'index chiffré avec des données vidées par un verrouillage concurrent
   if (!isUnlocked()) throw new Error('Coffre verrouillé');
+  pendingSaves++;
   try {
-    await writeEncryptedJson('index.json.enc', vaultData);
-    syncState.lastSyncAt = Date.now();
-    syncState.lastError = null;
-  } catch (err) {
-    syncState.lastError = err.message;
-    throw err;
+    await queueVaultOp(async () => {
+      if (!isUnlocked()) throw new Error('Coffre verrouillé');
+      try {
+        await writeEncryptedJson('index.json.enc', vaultData);
+        syncState.lastSyncAt = Date.now();
+        syncState.lastError = null;
+      } catch (err) {
+        syncState.lastError = err.message;
+        throw err;
+      }
+    });
+  } finally {
+    pendingSaves--;
   }
   try { await syncExpirySchedule(); } catch (_) {}
 }
@@ -1902,6 +1931,8 @@ const SYSTEM_PROMPT_GRACE_MS = 120000;
 const tabId = crypto.randomUUID?.() || String(Math.random());
 const lockChannel = 'BroadcastChannel' in window ? new BroadcastChannel('vault-lock') : null;
 let pendingKeyPurge = false;
+let keyPurgeDeadline = null;
+const KEY_PURGE_MAX_WAIT_MS = 60000;
 
 function isMediaPlaying() {
   return [...document.querySelectorAll('video, audio')].some((m) => !m.paused && !m.ended);
@@ -2044,7 +2075,15 @@ function lockNow(reason = 'manual', { broadcast = true } = {}) {
   clearClipboardBestEffort();
   if (broadcast) lockChannel?.postMessage({ type: 'lock', id: tabId });
   pendingKeyPurge = true;
+  // Les noms de fichiers des lignes terminées disparaissent tout de suite ; la clé n'attend la fin des envois que pour une durée bornée
+  purgeUploadUi();
   onUploadsIdle(finishKeyPurge);
+  clearTimeout(keyPurgeDeadline);
+  keyPurgeDeadline = setTimeout(() => {
+    if (!pendingKeyPurge) return;
+    abortAllUploads();
+    finishKeyPurge();
+  }, KEY_PURGE_MAX_WAIT_MS);
 }
 
 document.getElementById('btn-lock-manual').onclick = () => lockNow('manual');
@@ -2260,7 +2299,7 @@ const settingsContext = {
     },
     showInterrupted: () => { closeSettings(); showInterruptedUploads(); },
     syncNow: async () => {
-      try { await loadVault(); } catch (err) { syncState.lastError = err.message; }
+      try { await loadVault({ ifIdle: true }); } catch (err) { syncState.lastError = err.message; }
     },
     checkUpdate: refreshLatestVersion,
     reload: () => location.reload(),
@@ -5046,7 +5085,7 @@ configureUploadQueue({
 });
 
 async function addFilesToVault(files) {
-  await loadVault();
+  await loadVault({ ifIdle: true });
   const folderId = activeFolderId !== 'all' ? activeFolderId : null;
   return enqueueFiles(files, { folderId, personId: getPerson(activePersonId) ? activePersonId : null });
 }

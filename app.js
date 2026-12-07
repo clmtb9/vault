@@ -2245,7 +2245,7 @@ async function runPushTest() {
       try {
         const reg = await ensureServiceWorkerRegistration();
         await reg.showNotification('Test des notifications', { body: 'Notification locale (le serveur ne gère pas encore le test complet).', icon: 'icon-192.png' });
-        recordPushTest('notification locale affichée (test serveur indisponible)');
+        recordPushTest('serveur pas à jour (déployez le nouveau handler.js) — notification locale seulement');
       } catch (localErr) {
         recordPushTest(`échec : ${localErr.message}`);
       }

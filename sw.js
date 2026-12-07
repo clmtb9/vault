@@ -178,26 +178,26 @@ self.addEventListener('push', (event) => {
       await self.registration.showNotification('Notification Vault', { body: 'Notification reçue mais illisible.', icon: '/vault/icon-192.png' });
       return;
     }
-    const appClients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
-      .filter((c) => new URL(c.url).pathname.startsWith('/vault/'));
-    if (appClients.length) {
-      // Application ouverte : le code est transmis directement (historique en mémoire), sans notification
-      const visible = appClients.find((c) => c.visibilityState === 'visible');
-      appClients.filter((c) => c !== visible).forEach((c) => c.postMessage({ type: 'VAULT_OTP_RECEIVED', otp }));
-      if (visible) {
-        await deliverOtp(visible, otp);
-        return;
-      }
-    }
+    // Toute poussée affiche d'abord une notification (exigence de Chrome pour userVisibleOnly : une poussée silencieuse
+    // peut être remplacée par un message générique puis faire révoquer l'abonnement). Elle est fermée dès que le code
+    // est affiché dans l'application (accusé de réception).
     await self.registration.showNotification('Code de sécurité reçu', {
       body: `${otp.institution.slice(0, 100)} · ${otp.recipientAccount.slice(0, 254)}`,
       icon: '/vault/icon-192.png',
       data: otp
     });
+    const appClients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+      .filter((c) => new URL(c.url).pathname.startsWith('/vault/'));
+    if (appClients.length) {
+      // Application ouverte : le code est transmis directement (historique en mémoire)
+      const visible = appClients.find((c) => c.visibilityState === 'visible');
+      appClients.filter((c) => c !== visible).forEach((c) => c.postMessage({ type: 'VAULT_OTP_RECEIVED', otp }));
+      if (visible) await deliverOtp(visible, otp, { notifyOnFailure: false });
+    }
   })());
 });
 
-async function deliverOtp(client, otp) {
+async function deliverOtp(client, otp, { notifyOnFailure = true } = {}) {
   const id = crypto.randomUUID();
   let interval;
   let timeout;
@@ -212,7 +212,7 @@ async function deliverOtp(client, otp) {
   clearInterval(interval);
   clearTimeout(timeout);
   otpDeliveries.delete(id);
-  if (!success) {
+  if (!success && notifyOnFailure) {
     await self.registration.showNotification('Code de sécurité reçu', {
       body: 'Impossible d’ouvrir le code. Touchez pour réessayer.',
       icon: '/vault/icon-192.png',

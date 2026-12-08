@@ -20,7 +20,11 @@ import {
   getCurrentDevice,
   changeLocalPin,
   testDeviceConnection,
-  deleteDeviceKey
+  deleteDeviceKey,
+  listAuthorizedDevices,
+  requestEnrollToken,
+  enrollDeviceEntry,
+  revokeDeviceBackend
 } from './vault-core.js';
 import { configureUploadQueue, enqueueFiles, showInterruptedUploads, hasActiveUploads, onUploadsIdle, purgeUploadUi, uploadSummary, abortAllUploads } from './upload-queue.js';
 import { createAutoLock } from './auto-lock.js';
@@ -31,7 +35,7 @@ import { parsePageRange, formatPageRange, sharedFileName, watermarkText } from '
 import { extractPdfPages, flattenPdfPages, explainPdfError } from './pdf-share.js';
 import { renderSettings } from './settings-view.js';
 import {
-  generateJoinCode, formatJoinCode, createJoinPayload, openJoinPayload, isJoinExpired, buildJoinLink, extractJoinPayload
+  generateJoinCode, formatJoinCode, createJoinPayload, openJoinPayload, openJoinPayloadDetails, isJoinExpired, buildJoinLink, extractJoinPayload
 } from './join-link.js';
 import {
   deviceFingerprint, validateUserEntry, formatUserEntry, normalizeDevices, touchDevice, removeDevice, renameDevice, revocationSteps
@@ -2428,45 +2432,68 @@ async function registerCurrentDevice() {
   await saveVault();
 }
 
-function renderDevices() {
+let cachedServerDeviceIds = null;
+
+async function renderDevices(serverDevices = cachedServerDeviceIds) {
   const list = document.getElementById('devices-list');
   if (!list) return;
   const current = getCurrentDevice();
+  const known = normalizeDevices(vaultData.devices);
+  const byId = new Map(known.map((d) => [d.id, d]));
+  let merged = known;
+  if (Array.isArray(serverDevices)) {
+    const serverSet = new Set(serverDevices.map((d) => d.id));
+    merged = [
+      ...known.filter((d) => serverSet.has(d.id)),
+      ...(await Promise.all(serverDevices
+        .filter((d) => !byId.has(d.id))
+        .map(async (d) => ({
+          id: d.id,
+          name: 'Appareil autorisé (non encore connecté)',
+          kind: 'mobile',
+          fingerprint: await deviceFingerprint(d.id),
+          lastAccess: 0,
+          serverOnly: true
+        }))))
+    ];
+  }
   list.replaceChildren();
-  const devices = normalizeDevices(vaultData.devices);
-  if (devices.length === 0) {
+  if (merged.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'otp-history-empty';
-    empty.textContent = 'Aucun appareil enregistré pour l’instant.';
+    empty.textContent = 'Aucun appareil autorisé pour l’instant.';
     list.appendChild(empty);
     return;
   }
-  devices.forEach((device) => {
+  merged.forEach((device) => {
     const isCurrent = current?.id === device.id;
     const item = document.createElement('div');
     item.className = 'otp-history-item';
     const head = document.createElement('div');
     head.className = 'otp-history-head';
     const name = document.createElement('span');
-    name.textContent = `${device.kind === 'mobile' ? '📱' : '💻'} ${device.name}${isCurrent ? ' (cet appareil)' : ''}`;
+    name.textContent = `${device.serverOnly ? '🔑' : (device.kind === 'mobile' ? '📱' : '💻')} ${device.name}${isCurrent ? ' (cet appareil)' : ''}`;
     head.appendChild(name);
     const meta = document.createElement('div');
     meta.className = 'otp-history-meta';
-    meta.textContent = `Empreinte ${device.fingerprint || '—'} · dernier accès ${device.lastAccess ? new Date(device.lastAccess).toLocaleString('fr-FR') : 'inconnu'}`;
+    meta.textContent = `Empreinte ${device.fingerprint || '—'}${device.lastAccess ? ` · dernier accès ${new Date(device.lastAccess).toLocaleString('fr-FR')}` : ''}`;
     const actions = document.createElement('div');
     actions.className = 'otp-history-actions';
-    const rename = document.createElement('button');
-    rename.type = 'button';
-    rename.className = 'icon-btn';
-    rename.textContent = 'Renommer';
-    rename.onclick = async () => {
-      suspendAutoLock();
-      const next = prompt('Nom de l’appareil :', device.name);
-      if (!next) return;
-      vaultData.devices = renameDevice(vaultData.devices, device.id, next);
-      await saveVault();
-      renderDevices();
-    };
+    if (!device.serverOnly) {
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'icon-btn';
+      rename.textContent = 'Renommer';
+      rename.onclick = async () => {
+        suspendAutoLock();
+        const next = prompt('Nom de l’appareil :', device.name);
+        if (!next) return;
+        vaultData.devices = renameDevice(vaultData.devices, device.id, next);
+        await saveVault();
+        renderDevices();
+      };
+      actions.appendChild(rename);
+    }
     const revoke = document.createElement('button');
     revoke.type = 'button';
     revoke.className = 'icon-btn danger';
@@ -2474,7 +2501,7 @@ function renderDevices() {
     revoke.disabled = isCurrent;
     revoke.title = isCurrent ? 'Vous ne pouvez pas révoquer l’appareil que vous utilisez' : '';
     revoke.onclick = () => revokeDevice(device);
-    actions.append(rename, revoke);
+    actions.appendChild(revoke);
     item.append(head, meta, actions);
     list.appendChild(item);
   });
@@ -2482,23 +2509,30 @@ function renderDevices() {
 
 async function revokeDevice(device) {
   const result = document.getElementById('devices-revoke-result');
-  if (!confirm(`Révoquer « ${device.name} » (${device.fingerprint || device.id}) ? Cet appareil ne pourra plus déverrouiller le coffre une fois l’entrée retirée de Scaleway.`)) return;
+  if (!confirm(`Révoquer « ${device.name} » (${device.fingerprint || device.id}) ? Cet appareil ne pourra plus déverrouiller le coffre.`)) return;
   try {
     await reauthenticate();
-    if (device.kind === 'mobile') await deleteDeviceKey(device.id);
+    await revokeDeviceBackend(device.id);
+    if (device.kind === 'mobile') await deleteDeviceKey(device.id).catch(() => {});
     vaultData.devices = removeDevice(vaultData.devices, device.id);
+    if (Array.isArray(cachedServerDeviceIds)) {
+      cachedServerDeviceIds = cachedServerDeviceIds.filter((d) => d.id !== device.id);
+    }
     await saveVault();
-    renderDevices();
-    result.textContent = `« ${device.name} » retiré de la liste. ${revocationSteps(device).join(' ')}`;
+    await renderDevices();
+    result.textContent = `« ${device.name} » révoqué et retiré du serveur.`;
   } catch (err) {
     result.textContent = `Révocation impossible : ${err.message}`;
   }
 }
 
-function openDevices() {
-  document.getElementById('devices-revoke-result').textContent = '';
-  renderDevices();
+async function openDevices() {
+  const result = document.getElementById('devices-revoke-result');
+  result.textContent = 'Chargement des autorisations…';
   document.getElementById('devices-modal').classList.remove('hidden');
+  cachedServerDeviceIds = await listAuthorizedDevices().catch(() => null);
+  result.textContent = cachedServerDeviceIds ? '' : 'Liste serveur indisponible : affichage local uniquement.';
+  await renderDevices();
 }
 
 function closeDevices() {
@@ -2508,6 +2542,28 @@ function closeDevices() {
 }
 
 document.getElementById('btn-close-devices')?.addEventListener('click', closeDevices);
+
+document.getElementById('btn-device-enroll')?.addEventListener('click', async () => {
+  const input = document.getElementById('device-enroll-input');
+  const result = document.getElementById('devices-revoke-result');
+  try {
+    const parsed = JSON.parse(input.value.trim());
+    const check = validateUserEntry(parsed);
+    if (!check.ok) throw new Error(check.errors.join(' '));
+    await enrollDeviceEntry(parsed);
+    input.value = '';
+    cachedServerDeviceIds = await listAuthorizedDevices().catch(() => cachedServerDeviceIds);
+    await renderDevices();
+    result.textContent = '✔ Appareil autorisé sur le serveur.';
+  } catch (err) {
+    result.textContent = `Autorisation impossible : ${err.message}`;
+  }
+});
+
+document.getElementById('btn-devices-join-link')?.addEventListener('click', () => {
+  closeDevices();
+  openJoinLink();
+});
 
 // --- LIEN POUR LIER UN AUTRE APPAREIL (génération) ---
 let joinLinkTimer = null;
@@ -2542,7 +2598,8 @@ async function renderJoinLink() {
   const remaining = document.getElementById('join-link-remaining');
   status.textContent = 'Chiffrement du lien…';
   const code = generateJoinCode();
-  const { payload, expiresAt } = await createJoinPayload(await exportRawMasterKeyB64(), code);
+  const enrollToken = await requestEnrollToken().catch(() => null);
+  const { payload, expiresAt } = await createJoinPayload(await exportRawMasterKeyB64(), code, { enrollToken });
   const link = buildJoinLink(location.origin + location.pathname, payload);
   joinLinkCurrent = { link, expiresAt };
 
@@ -5360,6 +5417,7 @@ document.getElementById('tab-setup-mobile').onclick = () => {
 
 // --- LIEN POUR LIER CET APPAREIL (réception) : le fragment est retiré de l'URL, la charge utile reste en mémoire ---
 let incomingJoinPayload = null;
+let pendingEnrollToken = null;
 
 function captureJoinLink() {
   const payload = extractJoinPayload(location.hash);
@@ -5397,7 +5455,8 @@ document.getElementById('btn-join-open').onclick = async (e) => {
   button.disabled = true;
   status.textContent = 'Déchiffrement…';
   try {
-    const masterB64 = await openJoinPayload(incomingJoinPayload, input.value);
+    const { masterB64, enrollToken } = await openJoinPayloadDetails(incomingJoinPayload, input.value);
+    pendingEnrollToken = enrollToken;
     ['pc-master-key-input', 'master-key-input'].forEach((id) => {
       const field = document.getElementById(id);
       field.type = 'password';
@@ -5448,7 +5507,17 @@ document.getElementById('btn-setup-pc-pin').onclick = async () => {
       : `✖ Entrée invalide : ${validation.errors.join(' ')}`;
     renderUserEntryQr(json);
     document.getElementById('pc-test-result').textContent = '';
-    status.textContent = 'Clé PC générée ! Suivez les 3 étapes ci-dessous (la clé privée et la clé maître ne sont jamais affichées).';
+    if (pendingEnrollToken) {
+      try {
+        await enrollDeviceEntry(userEntry, pendingEnrollToken);
+        pendingEnrollToken = null;
+        status.textContent = '✔ Clé PC générée et appareil autorisé automatiquement ! Vous pouvez revenir et déverrouiller.';
+      } catch (enrollErr) {
+        status.textContent = `Clé PC générée, mais autorisation auto impossible (${enrollErr.message}). Copiez l’entrée ci-dessous dans « Appareils autorisés ».`;
+      }
+    } else {
+      status.textContent = 'Clé PC générée ! Copiez l’entrée ci-dessous dans « Appareils autorisés » sur un appareil déjà connecté.';
+    }
   } catch (e) {
     status.textContent = 'Erreur : ' + e.message;
   }
@@ -5473,7 +5542,7 @@ document.getElementById('btn-test-connection')?.addEventListener('click', async 
     const outcome = await testDeviceConnection(pin);
     result.textContent = outcome === 'ok'
       ? '✔ Connexion OK : cet appareil est autorisé. Vous pouvez revenir et déverrouiller.'
-      : '✖ Appareil inconnu : l’entrée n’est pas (encore) dans ALLOWED_USERS_JSON ou la fonction n’est pas redéployée.';
+      : '✖ Appareil inconnu : l’entrée n’est pas (encore) autorisée. Utilisez un lien d’ajout ou collez-la dans Réglages → Appareils autorisés.';
   } catch (err) {
     result.textContent = `Test impossible : ${err.message}`;
   }
@@ -5488,7 +5557,17 @@ document.getElementById('btn-register-passkey').onclick = async () => {
     try { localStorage.setItem('vault_device_name_v1', name.trim().slice(0, 60)); } catch (_) {}
     document.getElementById('setup-output')?.classList.remove('hidden');
     document.getElementById('public-key-json').value = JSON.stringify(userEntry);
-    status.textContent = 'Passkey enregistrée ! Copiez le JSON dans Scaleway.';
+    if (pendingEnrollToken) {
+      try {
+        await enrollDeviceEntry(userEntry, pendingEnrollToken);
+        pendingEnrollToken = null;
+        status.textContent = '✔ Passkey enregistrée et appareil autorisé automatiquement ! Liez la Clé Maître ci-dessous.';
+      } catch (enrollErr) {
+        status.textContent = `Passkey enregistrée, mais autorisation auto impossible (${enrollErr.message}). Copiez le JSON dans « Appareils autorisés ».`;
+      }
+    } else {
+      status.textContent = 'Passkey enregistrée ! Copiez le JSON dans « Appareils autorisés » sur un appareil déjà connecté.';
+    }
   } catch (e) {
     status.textContent = 'Erreur : ' + e.message;
   }

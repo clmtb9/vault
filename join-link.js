@@ -63,17 +63,18 @@ function isValidMasterKey(masterB64) {
   }
 }
 
-export async function createJoinPayload(masterB64, code, { now = Date.now(), ttlMs = JOIN_TTL_MS } = {}) {
+export async function createJoinPayload(masterB64, code, { now = Date.now(), ttlMs = JOIN_TTL_MS, enrollToken = null } = {}) {
   if (!isValidMasterKey(masterB64)) throw new JoinLinkError('invalid', 'Clé maître invalide.');
   if (normalizeJoinCode(code).length !== CODE_LENGTH) throw new JoinLinkError('invalid', 'Code invalide.');
   const expiresAt = now + ttlMs;
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(code, salt);
+  const body = enrollToken ? { m: masterB64, t: enrollToken } : { m: masterB64 };
   const ciphertext = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: aad(expiresAt) },
     key,
-    encoder.encode(JSON.stringify({ m: masterB64 }))
+    encoder.encode(JSON.stringify(body))
   );
   const payload = toB64Url(encoder.encode(JSON.stringify({
     v: VERSION, e: expiresAt, s: toB64Url(salt), i: toB64Url(iv), c: toB64Url(ciphertext)
@@ -95,11 +96,11 @@ export function isJoinExpired(payload, now = Date.now()) {
   return now > parseJoinPayload(payload).e;
 }
 
-export async function openJoinPayload(payload, code, { now = Date.now() } = {}) {
+export async function openJoinPayloadDetails(payload, code, { now = Date.now() } = {}) {
   const data = parseJoinPayload(payload);
   if (now > data.e) throw new JoinLinkError('expired', 'Ce lien a expiré. Générez-en un nouveau.');
   if (normalizeJoinCode(code).length !== CODE_LENGTH) throw new JoinLinkError('code', 'Code incorrect.');
-  let masterB64;
+  let parsed;
   try {
     const key = await deriveKey(code, fromB64Url(data.s));
     const plain = await crypto.subtle.decrypt(
@@ -107,12 +108,19 @@ export async function openJoinPayload(payload, code, { now = Date.now() } = {}) 
       key,
       fromB64Url(data.c)
     );
-    masterB64 = JSON.parse(decoder.decode(plain)).m;
+    parsed = JSON.parse(decoder.decode(plain));
   } catch (_) {
     throw new JoinLinkError('code', 'Code incorrect.');
   }
-  if (!isValidMasterKey(masterB64)) throw new JoinLinkError('invalid', 'Lien invalide ou incomplet.');
-  return masterB64;
+  if (!isValidMasterKey(parsed?.m)) throw new JoinLinkError('invalid', 'Lien invalide ou incomplet.');
+  return {
+    masterB64: parsed.m,
+    enrollToken: typeof parsed.t === 'string' && parsed.t ? parsed.t : null
+  };
+}
+
+export async function openJoinPayload(payload, code, opts) {
+  return (await openJoinPayloadDetails(payload, code, opts)).masterB64;
 }
 
 export const buildJoinLink = (baseUrl, payload) => `${baseUrl}${JOIN_HASH_PREFIX}${payload}`;

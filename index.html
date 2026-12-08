@@ -713,18 +713,18 @@
         <button id="btn-setup-pc-pin" class="primary full-width">Générer la clé PC</button>
 
         <div id="pc-setup-output" class="hidden" style="margin-top:16px;">
-          <p style="font-size:13px; font-weight:500; margin-bottom:6px;">Entrée à coller dans <code>ALLOWED_USERS_JSON</code> (Scaleway) :</p>
+          <p style="font-size:13px; font-weight:500; margin-bottom:6px;">Entrée d’autorisation (si ajout sans lien) :</p>
           <p class="status-text" style="margin:0 0 6px; text-align:left;">Empreinte de la clé : <strong id="pc-fingerprint" class="mono"></strong></p>
-          <textarea id="pc-public-key-json" rows="4" readonly aria-label="Entrée ALLOWED_USERS_JSON" style="font-family:monospace; font-size:12px;"></textarea>
+          <textarea id="pc-public-key-json" rows="4" readonly aria-label="Entrée d’autorisation" style="font-family:monospace; font-size:12px;"></textarea>
           <div id="pc-entry-validation" class="status-text" role="status" aria-live="polite" style="text-align:left;"></div>
           <div style="display:flex; gap:8px; flex-wrap:wrap; margin:8px 0;">
             <button type="button" id="btn-copy-user-entry" class="primary">Copier l’entrée</button>
           </div>
-          <div id="pc-qr" class="qr-box" role="img" aria-label="QR code de l’entrée ALLOWED_USERS_JSON"></div>
+          <div id="pc-qr" class="qr-box" role="img" aria-label="QR code de l’entrée d’autorisation"></div>
           <ol class="setup-guide">
-            <li>Ouvrez la configuration de la fonction Scaleway (variables d’environnement).</li>
-            <li>Ajoutez l’entrée ci-dessus dans le tableau <code>ALLOWED_USERS_JSON</code> (séparée des autres par une virgule), enregistrez.</li>
-            <li>Redéployez la fonction, puis testez la connexion :</li>
+            <li>Avec un lien d’ajout (« Lier un autre appareil »), cet appareil est autorisé automatiquement.</li>
+            <li>Sinon, copiez l’entrée ci-dessus et collez-la dans <strong>Réglages → Appareils autorisés</strong> sur un appareil déjà connecté.</li>
+            <li>Testez la connexion :</li>
           </ol>
           <button type="button" id="btn-test-connection" class="full-width">Tester la connexion</button>
           <div id="pc-test-result" class="status-text" role="status" aria-live="polite"></div>
@@ -733,7 +733,7 @@
 
       <!-- ONGLET B : CONFIGURATION MOBILE BIOMÉTRIE -->
       <div id="panel-setup-mobile" class="hidden">
-        <p class="subtitle">1. Créez votre clé biométrique et ajoutez-la sur Scaleway.</p>
+        <p class="subtitle">1. Créez votre clé biométrique (autorisée automatiquement via lien d’ajout, sinon via Réglages → Appareils autorisés).</p>
         <div style="display:flex; gap:8px; margin-bottom:10px;">
           <input id="setup-username" type="text" placeholder="Nom de l'appareil (ex: Pixel Clément)" />
           <button id="btn-register-passkey" class="primary" style="white-space:nowrap;">Créer clé</button>
@@ -903,7 +903,7 @@
         <label style="font-size:12px; color:var(--text-muted);">Code à transmettre séparément</label>
         <div id="join-link-code" class="join-code" aria-live="off"></div>
       </div>
-      <p class="status-text" style="margin:10px 0 0; text-align:left;">Le lien n’est pas révocable avant son expiration : ne l’envoyez qu’à vous-même. Il ne donne aucun accès au serveur : le nouvel appareil doit encore être autorisé (<code>ALLOWED_USERS_JSON</code> ou empreinte biométrique).</p>
+      <p class="status-text" style="margin:10px 0 0; text-align:left;">Le lien n’est pas révocable avant son expiration : ne l’envoyez qu’à vous-même. L’appareil qui l’ouvre avec le code à usage unique est autorisé automatiquement.</p>
       <div id="join-link-status" class="status-text" role="status" aria-live="polite" style="text-align:left;"></div>
     </div>
   </div>
@@ -915,8 +915,15 @@
         <h2 id="devices-heading" style="margin:0; font-size:17px;">Appareils autorisés</h2>
         <button id="btn-close-devices" class="icon-btn" aria-label="Fermer">✕</button>
       </div>
-      <p class="status-text" style="margin:0 0 10px; text-align:left;">Pour ajouter un appareil, ouvrez l’application sur celui-ci puis « Initialiser ou ajouter un appareil ». La liste se complète à chaque déverrouillage d’un appareil.</p>
+      <p class="status-text" style="margin:0 0 10px; text-align:left;">Gérez les appareils autorisés sur le serveur. Pour en ajouter un automatiquement, générez un lien d’ajout ; sinon, collez son entrée JSON ci-dessous.</p>
       <div id="devices-list" class="otp-history-list"></div>
+      <div style="display:flex; gap:8px; margin-top:10px;">
+        <input id="device-enroll-input" type="text" placeholder='Autoriser une entrée JSON {"id":…}' autocomplete="off" style="flex:1;" />
+        <button id="btn-device-enroll" type="button" class="primary">Autoriser</button>
+      </div>
+      <div style="margin-top:8px;">
+        <button id="btn-devices-join-link" type="button" class="full-width">Lier un autre appareil…</button>
+      </div>
       <div id="devices-revoke-result" class="status-text" role="status" aria-live="polite" style="text-align:left;"></div>
     </div>
   </div>

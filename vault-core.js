@@ -525,10 +525,32 @@ export async function deleteChunks(fileId, indices) {
   for (const i of indices) await s3Delete(chunkKey(fileId, i)).catch(() => {});
 }
 
-// Révocation d'un appareil mobile : supprime sa clé maître enveloppée (l'entrée ALLOWED_USERS_JSON se retire côté Scaleway)
+// Révocation d'un appareil mobile : supprime sa clé maître enveloppée
 export async function deleteDeviceKey(credentialId) {
   if (!/^[A-Za-z0-9_-]{8,200}$/.test(credentialId)) throw new Error('Identifiant d’appareil invalide.');
   await s3Delete(`keys/${credentialId}.enc`);
+}
+
+export async function listAuthorizedDevices() {
+  const { devices } = await apiCall({ action: 'device-list' });
+  return Array.isArray(devices) ? devices : [];
+}
+
+export async function requestEnrollToken() {
+  const { enrollToken } = await apiCall({ action: 'enroll-token' });
+  return enrollToken;
+}
+
+export async function enrollDeviceEntry(userEntry, enrollToken = null) {
+  return apiCall({
+    action: 'device-enroll',
+    userEntry,
+    ...(enrollToken ? { enrollToken } : {})
+  });
+}
+
+export async function revokeDeviceBackend(deviceId) {
+  return apiCall({ action: 'device-remove', deviceId });
 }
 
 export async function exportRawMasterKeyB64() {

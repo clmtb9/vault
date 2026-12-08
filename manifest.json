@@ -8,8 +8,8 @@
   "scope": "/vault/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
+  "background_color": "#1d1d1d",
+  "theme_color": "#1d1d1d",
   "share_target": {
     "action": "/vault/share-target",
     "method": "POST",

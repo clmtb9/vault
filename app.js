@@ -17,6 +17,10 @@ import {
   deleteStoredFile,
   CHUNK_SIZE,
   exportRawMasterKeyB64,
+  exportCurrentSessionToken,
+  importSessionFromPair,
+  pollPairRequest,
+  fulfillPairRequest,
   getCurrentDevice,
   changeLocalPin,
   testDeviceConnection,
@@ -35,7 +39,8 @@ import { parsePageRange, formatPageRange, sharedFileName, watermarkText } from '
 import { extractPdfPages, flattenPdfPages, explainPdfError } from './pdf-share.js';
 import { renderSettings } from './settings-view.js';
 import {
-  generateJoinCode, formatJoinCode, createJoinPayload, openJoinPayload, openJoinPayloadDetails, isJoinExpired, buildJoinLink, buildJoinQrLink, extractJoinPayload, extractJoinQrData
+  generateJoinCode, formatJoinCode, createJoinPayload, openJoinPayload, openJoinPayloadDetails, isJoinExpired, buildJoinLink, buildJoinQrLink, extractJoinPayload, extractJoinQrData,
+  createReversePairSession, buildReversePairLink, extractReversePairData, encryptReversePairResponse, decryptReversePairResponse
 } from './join-link.js';
 import {
   deviceFingerprint, validateUserEntry, formatUserEntry, normalizeDevices, touchDevice, removeDevice, renameDevice, revocationSteps
@@ -1323,6 +1328,7 @@ async function checkExpiryReminders() {
 }
 
 async function runAfterUnlockTasks() {
+  await fulfillPendingReversePair();
   activateOtpPush();
   showInterruptedUploads();
   try { await registerCurrentDevice(); } catch (err) { console.warn('Registre des appareils non mis à jour', err); }
@@ -5392,11 +5398,134 @@ async function importPendingSharedFiles() {
 }
 
 // --- NAVIGATION CONFIGURATION & ONGLETS PC / MOBILE ---
+let reversePairTimer = null;
+let reversePairSession = null;
+let pendingReversePair = null;
+
+function stopReversePairQr() {
+  clearInterval(reversePairTimer);
+  reversePairTimer = null;
+  reversePairSession = null;
+  document.getElementById('reverse-pair-qr')?.classList.add('hidden');
+  document.getElementById('reverse-pair-qr')?.replaceChildren();
+  const status = document.getElementById('reverse-pair-status');
+  if (status) status.textContent = '';
+}
+
+function showReversePairBox() {
+  stopReversePairQr();
+  const box = document.getElementById('reverse-pair-box');
+  if (!box || isMobileDevice) return;
+  box.classList.remove('hidden');
+  document.getElementById('reverse-pair-form')?.classList.remove('hidden');
+}
+
+async function startReversePairQr() {
+  stopReversePairQr();
+  const box = document.getElementById('reverse-pair-box');
+  const qrEl = document.getElementById('reverse-pair-qr');
+  const status = document.getElementById('reverse-pair-status');
+  const pin = document.getElementById('reverse-pair-pin')?.value || '';
+  const deviceName = (document.getElementById('reverse-pair-name')?.value || '').trim();
+  if (pin.length < 4) {
+    status.textContent = 'Choisissez un PIN / mot de passe d’au moins 4 caractères.';
+    document.getElementById('reverse-pair-pin')?.focus();
+    return;
+  }
+  if (!box || !qrEl || isMobileDevice) return;
+  try {
+    reversePairSession = await createReversePairSession();
+    const link = buildReversePairLink(location.origin + location.pathname, reversePairSession.pairId, reversePairSession.pubB64Url);
+    const qr = qrcode(0, 'M');
+    qr.addData(link);
+    qr.make();
+    qrEl.innerHTML = qr.createSvgTag({ scalable: true, margin: 0, cellSize: 4 });
+    qrEl.classList.remove('hidden');
+    status.textContent = 'En attente du scan sur votre téléphone…';
+    const currentPairId = reversePairSession.pairId;
+    const deadline = Date.now() + 5 * 60 * 1000;
+    reversePairTimer = setInterval(async () => {
+      if (!reversePairSession || reversePairSession.pairId !== currentPairId) return;
+      if (Date.now() > deadline) {
+        stopReversePairQr();
+        status.textContent = 'QR code expiré. Cliquez à nouveau pour en générer un.';
+        return;
+      }
+      try {
+        const res = await pollPairRequest(currentPairId);
+        if (res.status === 'ready' && res.payload) {
+          const privKey = reversePairSession.privateKey;
+          stopReversePairQr();
+          status.textContent = 'Session reçue, configuration du PC…';
+          const { m, t, s } = await decryptReversePairResponse(privKey, res.payload);
+          const userEntry = await setupLocalPinAccess(pin, m, deviceName);
+          if (t) await enrollDeviceEntry(userEntry, t).catch(() => {});
+          await importSessionFromPair(m, s);
+          document.getElementById('reverse-pair-pin').value = '';
+          showLoadingOverlay('Déchiffrement du coffre...');
+          onVaultUnlocked();
+          await loadVault();
+          document.getElementById('setup-view')?.classList.add('hidden');
+          document.getElementById('vault-view')?.classList.remove('hidden');
+          runAfterUnlockTasks();
+          hideLoadingOverlay();
+        } else if (res.status === 'expired') {
+          stopReversePairQr();
+          status.textContent = 'QR code expiré. Cliquez à nouveau pour en générer un.';
+        }
+      } catch (err) {
+        status.textContent = `Erreur : ${err.message}`;
+      }
+    }, 2000);
+  } catch (err) {
+    status.textContent = `Erreur : ${err.message}`;
+  }
+}
+
+document.getElementById('btn-start-reverse-pair')?.addEventListener('click', startReversePairQr);
+
+async function fulfillPendingReversePair() {
+  if (!pendingReversePair || !isUnlocked()) return;
+  const req = pendingReversePair;
+  pendingReversePair = null;
+  document.getElementById('pair-login-banner')?.classList.add('hidden');
+  try {
+    const token = exportCurrentSessionToken();
+    const masterB64 = await exportRawMasterKeyB64();
+    if (!token || !masterB64) return;
+    const enrollToken = await requestEnrollToken().catch(() => null);
+    const encrypted = await encryptReversePairResponse(req.pubB64Url, { m: masterB64, t: enrollToken, s: token });
+    await fulfillPairRequest(req.pairId, encrypted);
+    const status = document.getElementById('login-status');
+    if (status) status.textContent = '';
+    alert('✔ PC connecté automatiquement à votre session.');
+  } catch (err) {
+    alert(`Connexion du PC impossible : ${err.message}`);
+  }
+}
+
+function captureReversePairRequest() {
+  const req = extractReversePairData(location.hash);
+  if (!req) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  pendingReversePair = req;
+  if (isUnlocked()) {
+    fulfillPendingReversePair();
+    return;
+  }
+  document.getElementById('pair-login-banner')?.classList.remove('hidden');
+}
+captureReversePairRequest();
+window.addEventListener('hashchange', captureReversePairRequest);
+
 document.getElementById('btn-show-setup').onclick = () => {
   document.getElementById('login-view')?.classList.add('hidden');
   document.getElementById('setup-view')?.classList.remove('hidden');
+  if (!incomingJoinPayload && !pendingJoinMasterB64) showReversePairBox();
 };
 document.getElementById('btn-back-login').onclick = () => {
+  stopReversePairQr();
+  document.getElementById('reverse-pair-box')?.classList.add('hidden');
   document.getElementById('setup-view')?.classList.add('hidden');
   document.getElementById('login-view')?.classList.remove('hidden');
   refreshLoginMode();

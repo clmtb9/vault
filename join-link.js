@@ -137,3 +137,56 @@ export function extractJoinQrData(hash) {
 export function extractJoinPayload(hash) {
   return extractJoinQrData(hash).payload;
 }
+
+const PAIR_AAD = encoder.encode('vault-pair-v1');
+
+export async function createReversePairSession() {
+  const keyPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+  const pubRaw = await crypto.subtle.exportKey('raw', keyPair.publicKey);
+  const pairId = toB64Url(crypto.getRandomValues(new Uint8Array(16)));
+  return { pairId, pubB64Url: toB64Url(pubRaw), privateKey: keyPair.privateKey };
+}
+
+export const buildReversePairLink = (baseUrl, pairId, pubB64Url) => `${baseUrl}#pair=${pairId}&pk=${pubB64Url}`;
+
+export function extractReversePairData(hash) {
+  const match = /^#pair=([A-Za-z0-9_-]{16,128})&pk=([A-Za-z0-9_-]{40,200})$/.exec(String(hash || ''));
+  return match ? { pairId: match[1], pubB64Url: match[2] } : null;
+}
+
+export async function encryptReversePairResponse(pcPubB64Url, data) {
+  const pcPub = await crypto.subtle.importKey('raw', fromB64Url(pcPubB64Url), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ephem = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+  const aesKey = await crypto.subtle.deriveKey(
+    { name: 'ECDH', public: pcPub },
+    ephem.privateKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: PAIR_AAD },
+    aesKey,
+    encoder.encode(JSON.stringify(data))
+  );
+  const epk = await crypto.subtle.exportKey('raw', ephem.publicKey);
+  return { iv: toB64Url(iv), ct: toB64Url(ct), epk: toB64Url(epk) };
+}
+
+export async function decryptReversePairResponse(pcPrivateKey, payload) {
+  const phonePub = await crypto.subtle.importKey('raw', fromB64Url(payload.epk), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const aesKey = await crypto.subtle.deriveKey(
+    { name: 'ECDH', public: phonePub },
+    pcPrivateKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+  const plain = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: fromB64Url(payload.iv), additionalData: PAIR_AAD },
+    aesKey,
+    fromB64Url(payload.ct)
+  );
+  return JSON.parse(decoder.decode(plain));
+}

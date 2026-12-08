@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   generateJoinCode, formatJoinCode, normalizeJoinCode, createJoinPayload, openJoinPayload, parseJoinPayload,
-  isJoinExpired, buildJoinLink, buildJoinQrLink, extractJoinPayload, extractJoinQrData, JOIN_TTL_MS
+  isJoinExpired, buildJoinLink, buildJoinQrLink, extractJoinPayload, extractJoinQrData, JOIN_TTL_MS,
+  createReversePairSession, buildReversePairLink, extractReversePairData, encryptReversePairResponse, decryptReversePairResponse
 } from '../../join-link.js';
 
 const master = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
@@ -67,5 +68,16 @@ describe('fragment d’URL', () => {
     const qrLink = buildJoinQrLink('https://exemple.test/vault/', payload, code);
     expect(extractJoinQrData(new URL(qrLink).hash)).toEqual({ payload, code });
     expect(extractJoinPayload(new URL(qrLink).hash)).toBe(payload);
+  });
+
+  it('appariement QR inversé ECDH : chiffre et déchiffre la session', async () => {
+    const pc = await createReversePairSession();
+    const link = buildReversePairLink('https://exemple.test/vault/', pc.pairId, pc.pubB64Url);
+    const extracted = extractReversePairData(new URL(link).hash);
+    expect(extracted).toEqual({ pairId: pc.pairId, pubB64Url: pc.pubB64Url });
+
+    const enc = await encryptReversePairResponse(extracted.pubB64Url, { m: master, t: 'enroll-tok', s: 'sess-tok' });
+    const dec = await decryptReversePairResponse(pc.privateKey, enc);
+    expect(dec).toEqual({ m: master, t: 'enroll-tok', s: 'sess-tok' });
   });
 });

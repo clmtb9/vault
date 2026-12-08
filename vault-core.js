@@ -559,3 +559,17 @@ export async function exportRawMasterKeyB64() {
   const raw = await crypto.subtle.exportKey('raw', masterKey);
   return bufToB64(raw);
 }
+
+export function exportCurrentSessionToken() {
+  return sessionToken;
+}
+
+export async function importSessionFromPair(masterB64, token) {
+  if (!masterB64 || !token) throw new Error('Session reçue incomplète.');
+  masterKey = await crypto.subtle.importKey('raw', b64ToBuf(masterB64), { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  sessionToken = token;
+  currentCredentialId = null;
+}
+
+export const pollPairRequest = (pairId) => apiCall({ action: 'pair-poll', pairId });
+export const fulfillPairRequest = (pairId, payload) => apiCall({ action: 'pair-fulfill', pairId, payload });

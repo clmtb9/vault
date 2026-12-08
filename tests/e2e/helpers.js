@@ -32,6 +32,10 @@ export const uploadSingleFile = async () => (window.__hangUpload ? new Promise((
 export const uploadFileChunk = async () => ({});
 export const deleteChunks = async () => {};
 export const exportRawMasterKeyB64 = async () => window.__masterB64 || '';
+export const exportCurrentSessionToken = () => 'stub-session-token';
+export const importSessionFromPair = async () => { unlocked = true; };
+export const pollPairRequest = async () => ({ status: 'pending' });
+export const fulfillPairRequest = async () => ({ ok: true });
 export const s3Delete = async (key) => { window.__vaultStub.deleted.push(key); };
 export const testDeviceConnection = async () => (window.__testConnectionResult || 'ok');
 `;

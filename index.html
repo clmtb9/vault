@@ -661,6 +661,10 @@
       <div class="lock-icon"><img src="icon-192.png" alt="Vault" style="width:100%; height:100%; border-radius:12px; object-fit:cover;" /></div>
       <h1>Coffre privé</h1>
       <p class="subtitle">Chiffrement de bout en bout • Biométrie ou Code PIN</p>
+      <div id="pair-login-banner" class="suggest-box hidden" role="status" aria-live="polite" style="margin-bottom:12px;">
+        <strong>📱 Connexion PC en attente</strong>
+        <p style="margin:4px 0 0;">Déverrouillez cet appareil pour connecter automatiquement le PC.</p>
+      </div>
 
       <!-- Formulaire Code PIN PC (affiché automatiquement si configuré sur ce PC) -->
       <form id="pin-login-form" class="hidden" style="margin-bottom: 14px;">
@@ -694,6 +698,18 @@
         </div>
         <button type="button" id="btn-join-auto-pair" class="primary full-width hidden" style="margin-top:8px;">Autoriser et déverrouiller (empreinte)</button>
         <div id="join-incoming-status" class="status-text" role="status" aria-live="polite" style="text-align:left; margin-top:6px;"></div>
+      </div>
+
+      <div id="reverse-pair-box" class="suggest-box hidden" role="region" aria-label="Connexion rapide depuis votre téléphone" style="margin-bottom:14px;">
+        <strong>📱 Connexion rapide avec votre téléphone</strong>
+        <p style="margin:6px 0 8px;">Choisissez un nom et un PIN/mot de passe pour ce PC, puis scannez le QR code avec votre téléphone.</p>
+        <div id="reverse-pair-form" style="display:flex; flex-direction:column; gap:8px;">
+          <input id="reverse-pair-name" type="text" placeholder="Nom de ce PC (ex : PC bureau)" autocomplete="off" style="margin:0;" />
+          <input id="reverse-pair-pin" type="password" placeholder="PIN / mot de passe (min. 4 caractères)" autocomplete="new-password" style="margin:0;" />
+          <button type="button" id="btn-start-reverse-pair" class="primary full-width">Afficher le QR code de connexion</button>
+        </div>
+        <div id="reverse-pair-qr" class="qr-box hidden" role="img" aria-label="QR code de connexion rapide" style="margin-top:10px;"></div>
+        <div id="reverse-pair-status" class="status-text" role="status" aria-live="polite" style="margin-top:6px;"></div>
       </div>
 
       <div class="tabs-row">

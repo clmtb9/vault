@@ -403,6 +403,8 @@ export async function bindMasterKey(masterB64, onProgress) {
 
   onProgress('5/5 Envoi vers S3...');
   await s3Upload(`keys/${credential.id}.enc`, wrappedMaster);
+  currentCredentialId = credential.id;
+  masterKey = await crypto.subtle.importKey('raw', b64ToBuf(masterB64), { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 }
 
 export async function readEncryptedJson(keyName, fallback) {

@@ -124,9 +124,16 @@ export async function openJoinPayload(payload, code, opts) {
 }
 
 export const buildJoinLink = (baseUrl, payload) => `${baseUrl}${JOIN_HASH_PREFIX}${payload}`;
+export const buildJoinQrLink = (baseUrl, payload, code) => `${baseUrl}${JOIN_HASH_PREFIX}${payload}&c=${normalizeJoinCode(code)}`;
+
+// Retourne la charge utile (et un éventuel code QR) d'un fragment d'URL « #join=… »
+export function extractJoinQrData(hash) {
+  const match = /^#join=([A-Za-z0-9_-]{40,4000})(?:&c=([A-Z0-9]{10}))?$/i.exec(String(hash || ''));
+  if (!match) return { payload: null, code: null };
+  return { payload: match[1], code: match[2] ? match[2].toUpperCase() : null };
+}
 
 // Retourne la charge utile d'un fragment d'URL « #join=… », ou null
 export function extractJoinPayload(hash) {
-  const match = /^#join=([A-Za-z0-9_-]{40,4000})$/.exec(String(hash || ''));
-  return match ? match[1] : null;
+  return extractJoinQrData(hash).payload;
 }

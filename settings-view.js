@@ -93,7 +93,7 @@ export async function renderSettings(body, ctx) {
       el('div', { class: 'settings-actions' },
         ctx.hasLocalPin() ? button('btn-change-pin', 'Changer le code PIN', act(ctx.actions.changePin)) : null,
         button('btn-open-devices', 'Appareils autorisés…', () => ctx.actions.openDevices()),
-        button('btn-join-link', 'Lier un autre appareil…', act(ctx.actions.openJoinLink)),
+        button('btn-join-link', 'Ajouter un appareil (QR code)…', act(ctx.actions.openJoinLink)),
         button('btn-master-key-backup', 'Sauvegarde de la clé maître…', act(ctx.actions.showMasterKey)))),
     el('p', { class: 'settings-note', id: 'settings-security-status', role: 'status', 'aria-live': 'polite', text: ctx.state.securityMessage || '' }));
 

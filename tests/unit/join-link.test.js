@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   generateJoinCode, formatJoinCode, normalizeJoinCode, createJoinPayload, openJoinPayload, parseJoinPayload,
-  isJoinExpired, buildJoinLink, extractJoinPayload, JOIN_TTL_MS
+  isJoinExpired, buildJoinLink, buildJoinQrLink, extractJoinPayload, extractJoinQrData, JOIN_TTL_MS
 } from '../../join-link.js';
 
 const master = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
@@ -62,5 +62,10 @@ describe('fragment d’URL', () => {
     expect(extractJoinPayload(new URL(link).hash)).toBe(payload);
     expect(extractJoinPayload('#autre=1')).toBeNull();
     expect(extractJoinPayload('')).toBeNull();
+
+    const code = generateJoinCode();
+    const qrLink = buildJoinQrLink('https://exemple.test/vault/', payload, code);
+    expect(extractJoinQrData(new URL(qrLink).hash)).toEqual({ payload, code });
+    expect(extractJoinPayload(new URL(qrLink).hash)).toBe(payload);
   });
 });

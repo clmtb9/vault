@@ -685,11 +685,12 @@
 
       <div id="join-incoming" class="suggest-box hidden" role="region" aria-label="Lien d’ajout d’appareil">
         <strong>🔗 Lien d’ajout d’appareil reçu</strong>
-        <p style="margin:6px 0 8px;">Saisissez le code transmis séparément pour récupérer la Clé Maître. Elle sera préremplie ci-dessous, sans être affichée.</p>
-        <div style="display:flex; gap:8px;">
+        <p id="join-incoming-desc" style="margin:6px 0 8px;">Saisissez le code transmis séparément pour récupérer la Clé Maître. Elle sera préremplie ci-dessous, sans être affichée.</p>
+        <div id="join-code-row" style="display:flex; gap:8px;">
           <input id="join-code-input" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="14" placeholder="XXXXX-XXXXX" aria-label="Code du lien" style="margin:0; font-family:monospace; letter-spacing:2px;" />
           <button type="button" id="btn-join-open" class="primary">Valider</button>
         </div>
+        <button type="button" id="btn-join-auto-pair" class="primary full-width hidden" style="margin-top:8px;">Autoriser et déverrouiller (empreinte)</button>
         <div id="join-incoming-status" class="status-text" role="status" aria-live="polite" style="text-align:left; margin-top:6px;"></div>
       </div>
 
@@ -887,20 +888,20 @@
   <div id="join-link-modal" class="modal-backdrop hidden" style="z-index: 335;" role="dialog" aria-modal="true" aria-labelledby="join-link-heading">
     <div class="modal">
       <div class="modal-header">
-        <h2 id="join-link-heading" style="margin:0; font-size:17px;">Lier un autre appareil</h2>
+        <h2 id="join-link-heading" style="margin:0; font-size:17px;">Ajouter un appareil</h2>
         <button id="btn-close-join-link" class="icon-btn" aria-label="Fermer">✕</button>
       </div>
-      <p class="status-text" style="margin:0 0 10px; text-align:left;">Ce lien transporte votre Clé Maître, chiffrée par le code ci-dessous. Envoyez le lien et le code par <strong>deux canaux différents</strong>, et ouvrez le lien sur le nouvel appareil.</p>
+      <p class="status-text" style="margin:0 0 10px; text-align:left;">Scannez ce QR code avec votre téléphone : il ouvre Vault et lance l’autorisation directement (seul le défi biométrique est demandé) · <span id="join-link-remaining"></span></p>
       <div id="join-link-body">
-        <label for="join-link-url" style="font-size:12px; color:var(--text-muted);">Lien · <span id="join-link-remaining"></span></label>
+        <div id="join-link-qr" class="qr-box" role="img" aria-label="QR code d’ajout d’appareil"></div>
+        <label for="join-link-url" style="font-size:12px; color:var(--text-muted);">Ou envoyez ce lien et ce code par deux canaux différents :</label>
         <textarea id="join-link-url" rows="3" readonly style="font-family:monospace; font-size:11px; margin:4px 0 8px;"></textarea>
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
           <button type="button" id="btn-join-copy" class="primary">Copier le lien</button>
           <button type="button" id="btn-join-share">Partager…</button>
-          <button type="button" id="btn-join-regenerate">Nouveau lien</button>
+          <button type="button" id="btn-join-regenerate">Nouveau QR / lien</button>
         </div>
-        <div id="join-link-qr" class="qr-box" role="img" aria-label="QR code du lien"></div>
-        <label style="font-size:12px; color:var(--text-muted);">Code à transmettre séparément</label>
+        <label style="font-size:12px; color:var(--text-muted);">Code à transmettre séparément (si lien envoyé)</label>
         <div id="join-link-code" class="join-code" aria-live="off"></div>
       </div>
       <p class="status-text" style="margin:10px 0 0; text-align:left;">Le lien n’est pas révocable avant son expiration : ne l’envoyez qu’à vous-même. L’appareil qui l’ouvre avec le code à usage unique est autorisé automatiquement.</p>
@@ -916,13 +917,13 @@
         <button id="btn-close-devices" class="icon-btn" aria-label="Fermer">✕</button>
       </div>
       <p class="status-text" style="margin:0 0 10px; text-align:left;">Gérez les appareils autorisés sur le serveur. Pour en ajouter un automatiquement, générez un lien d’ajout ; sinon, collez son entrée JSON ci-dessous.</p>
+      <div style="margin-bottom:10px;">
+        <button id="btn-devices-join-link" type="button" class="primary full-width">📱 Ajouter un appareil (QR code)</button>
+      </div>
       <div id="devices-list" class="otp-history-list"></div>
       <div style="display:flex; gap:8px; margin-top:10px;">
         <input id="device-enroll-input" type="text" placeholder='Autoriser une entrée JSON {"id":…}' autocomplete="off" style="flex:1;" />
-        <button id="btn-device-enroll" type="button" class="primary">Autoriser</button>
-      </div>
-      <div style="margin-top:8px;">
-        <button id="btn-devices-join-link" type="button" class="full-width">Lier un autre appareil…</button>
+        <button id="btn-device-enroll" type="button">Autoriser</button>
       </div>
       <div id="devices-revoke-result" class="status-text" role="status" aria-live="polite" style="text-align:left;"></div>
     </div>

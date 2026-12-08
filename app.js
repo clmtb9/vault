@@ -35,7 +35,7 @@ import { parsePageRange, formatPageRange, sharedFileName, watermarkText } from '
 import { extractPdfPages, flattenPdfPages, explainPdfError } from './pdf-share.js';
 import { renderSettings } from './settings-view.js';
 import {
-  generateJoinCode, formatJoinCode, createJoinPayload, openJoinPayload, openJoinPayloadDetails, isJoinExpired, buildJoinLink, extractJoinPayload
+  generateJoinCode, formatJoinCode, createJoinPayload, openJoinPayload, openJoinPayloadDetails, isJoinExpired, buildJoinLink, buildJoinQrLink, extractJoinPayload, extractJoinQrData
 } from './join-link.js';
 import {
   deviceFingerprint, validateUserEntry, formatUserEntry, normalizeDevices, touchDevice, removeDevice, renameDevice, revocationSteps
@@ -2601,6 +2601,7 @@ async function renderJoinLink() {
   const enrollToken = await requestEnrollToken().catch(() => null);
   const { payload, expiresAt } = await createJoinPayload(await exportRawMasterKeyB64(), code, { enrollToken });
   const link = buildJoinLink(location.origin + location.pathname, payload);
+  const qrLink = buildJoinQrLink(location.origin + location.pathname, payload, code);
   joinLinkCurrent = { link, expiresAt };
 
   document.getElementById('join-link-url').value = link;
@@ -2609,7 +2610,7 @@ async function renderJoinLink() {
   const qrBox = document.getElementById('join-link-qr');
   try {
     const qr = qrcode(0, 'M');
-    qr.addData(link);
+    qr.addData(qrLink);
     qr.make();
     qrBox.innerHTML = qr.createSvgTag({ scalable: true, margin: 0, cellSize: 4 });
   } catch (_) {
@@ -5418,9 +5419,35 @@ document.getElementById('tab-setup-mobile').onclick = () => {
 // --- LIEN POUR LIER CET APPAREIL (réception) : le fragment est retiré de l'URL, la charge utile reste en mémoire ---
 let incomingJoinPayload = null;
 let pendingEnrollToken = null;
+let pendingJoinMasterB64 = null;
 
-function captureJoinLink() {
-  const payload = extractJoinPayload(location.hash);
+function preparePairedSetup(masterB64, enrollToken) {
+  pendingEnrollToken = enrollToken;
+  pendingJoinMasterB64 = masterB64;
+  ['pc-master-key-input', 'master-key-input'].forEach((id) => {
+    const field = document.getElementById(id);
+    field.type = 'password';
+    field.value = masterB64;
+  });
+  incomingJoinPayload = null;
+  document.getElementById('join-code-input').value = '';
+  if (isMobileDevice) {
+    document.getElementById('tab-setup-mobile')?.click();
+    document.getElementById('join-code-row')?.classList.add('hidden');
+    document.getElementById('join-incoming-desc').textContent =
+      'Lien vérifié. Touchez le bouton ci-dessous pour autoriser cet appareil par empreinte et ouvrir le coffre.';
+    document.getElementById('btn-join-auto-pair')?.classList.remove('hidden');
+    document.getElementById('join-incoming-status').textContent = '';
+  } else {
+    document.getElementById('tab-setup-pc')?.click();
+    document.getElementById('join-incoming')?.classList.add('hidden');
+    document.getElementById('setup-status').textContent = 'Clé Maître reçue et préremplie (masquée). Choisissez votre code PIN ci-dessous.';
+    document.getElementById('pc-pin-input')?.focus();
+  }
+}
+
+async function captureJoinLink() {
+  const { payload, code } = extractJoinQrData(location.hash);
   if (!payload) return;
   history.replaceState(null, '', location.pathname + location.search);
   if (!uiLocked) return;
@@ -5428,21 +5455,72 @@ function captureJoinLink() {
   document.getElementById('login-view')?.classList.add('hidden');
   document.getElementById('setup-view')?.classList.remove('hidden');
   document.getElementById('join-incoming')?.classList.remove('hidden');
+  document.getElementById('join-code-row')?.classList.remove('hidden');
+  document.getElementById('btn-join-auto-pair')?.classList.add('hidden');
   const status = document.getElementById('join-incoming-status');
   status.textContent = '';
   try {
     if (isJoinExpired(payload)) {
       incomingJoinPayload = null;
       status.textContent = 'Ce lien a expiré. Générez-en un nouveau depuis un appareil déjà lié.';
+      return;
+    }
+    if (code) {
+      status.textContent = 'Vérification du QR code…';
+      const { masterB64, enrollToken } = await openJoinPayloadDetails(payload, code);
+      preparePairedSetup(masterB64, enrollToken);
+      return;
     }
   } catch (err) {
     incomingJoinPayload = null;
     status.textContent = err.message;
+    return;
   }
   document.getElementById('join-code-input')?.focus();
 }
 captureJoinLink();
 window.addEventListener('hashchange', captureJoinLink);
+
+document.getElementById('btn-join-auto-pair')?.addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  const status = document.getElementById('join-incoming-status');
+  if (!pendingJoinMasterB64) {
+    status.textContent = 'Clé Maître absente : scannez à nouveau le QR code.';
+    return;
+  }
+  button.disabled = true;
+  try {
+    const defaultName = (document.getElementById('setup-username')?.value || 'Mobile').trim().slice(0, 60) || 'Mobile';
+    status.textContent = '1/3 Création de la clé biométrique…';
+    const userEntry = await registerPasskey(defaultName);
+    try { localStorage.setItem('vault_device_name_v1', defaultName); } catch (_) {}
+    if (pendingEnrollToken) {
+      status.textContent = '2/3 Autorisation sur le serveur…';
+      await enrollDeviceEntry(userEntry, pendingEnrollToken);
+      pendingEnrollToken = null;
+    }
+    status.textContent = '3/3 Liaison de la Clé Maître…';
+    await bindMasterKey(pendingJoinMasterB64, (msg) => { status.textContent = msg; });
+    pendingJoinMasterB64 = null;
+    ['pc-master-key-input', 'master-key-input'].forEach((id) => {
+      const field = document.getElementById(id);
+      if (field) field.value = '';
+    });
+    status.textContent = 'Ouverture du coffre…';
+    showLoadingOverlay('Déchiffrement du coffre...');
+    onVaultUnlocked();
+    await loadVault();
+    document.getElementById('setup-view')?.classList.add('hidden');
+    document.getElementById('join-incoming')?.classList.add('hidden');
+    document.getElementById('vault-view')?.classList.remove('hidden');
+    runAfterUnlockTasks();
+  } catch (err) {
+    status.textContent = `Échec : ${err.message}`;
+  } finally {
+    button.disabled = false;
+    hideLoadingOverlay();
+  }
+});
 
 document.getElementById('btn-join-open').onclick = async (e) => {
   const button = e.currentTarget;
@@ -5456,16 +5534,7 @@ document.getElementById('btn-join-open').onclick = async (e) => {
   status.textContent = 'Déchiffrement…';
   try {
     const { masterB64, enrollToken } = await openJoinPayloadDetails(incomingJoinPayload, input.value);
-    pendingEnrollToken = enrollToken;
-    ['pc-master-key-input', 'master-key-input'].forEach((id) => {
-      const field = document.getElementById(id);
-      field.type = 'password';
-      field.value = masterB64;
-    });
-    incomingJoinPayload = null;
-    input.value = '';
-    document.getElementById('join-incoming').classList.add('hidden');
-    document.getElementById('setup-status').textContent = 'Clé Maître reçue et préremplie (masquée). Terminez la configuration dans l’onglet PC ou Mobile.';
+    preparePairedSetup(masterB64, enrollToken);
   } catch (err) {
     if (err.code === 'expired' || err.code === 'invalid') incomingJoinPayload = null;
     status.textContent = err.message;

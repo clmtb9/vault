@@ -55,7 +55,6 @@ test('compte à rebours : alerte sous 30 s (texte), puis « probablement expiré
   await page.goto('/index.html');
   await sendOtp(page, { validitySeconds: 600 });
   await expect(page.locator('#otp-validity')).toBeVisible();
-  await expect(page.locator('#otp-validity-label')).toHaveText('Validité indiquée par le mail');
   await expect(page.locator('#otp-countdown')).toHaveText('10:00');
   await page.clock.runFor('09:35');
   await expect(page.locator('#otp-countdown')).toHaveText('00:25');

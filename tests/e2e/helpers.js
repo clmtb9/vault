@@ -18,6 +18,10 @@ export const verifySensitiveAction = async () => { window.__vaultStub.reauth = (
 export const getCurrentDevice = () => ({ id: 'cur-device-0001', name: 'Test PC', kind: 'pc' });
 export const changeLocalPin = async () => {};
 export const deleteDeviceKey = async (id) => { window.__vaultStub.deleted.push('keys/' + id + '.enc'); };
+export const listAuthorizedDevices = async () => (window.__serverDevices || null);
+export const requestEnrollToken = async () => 'stub-enroll-token';
+export const enrollDeviceEntry = async (entry) => { window.__vaultStub.calls.push({ action: 'device-enroll', userEntry: entry }); return { ok: true }; };
+export const revokeDeviceBackend = async (id) => { window.__vaultStub.calls.push({ action: 'device-remove', deviceId: id }); return { ok: true }; };
 export const registerPasskey = async () => ({});
 export const bindMasterKey = async () => {};
 export const readEncryptedJson = async () => JSON.parse(JSON.stringify(window.__vaultIndex));

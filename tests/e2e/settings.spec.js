@@ -88,7 +88,7 @@ test('appareils : enregistrement au déverrouillage, révocation avec instructio
   await expect(items.filter({ hasText: 'cet appareil' }).getByRole('button', { name: 'Révoquer' })).toBeDisabled();
   page.once('dialog', (dialog) => dialog.accept());
   await items.filter({ hasText: 'Pixel' }).getByRole('button', { name: 'Révoquer' }).click();
-  await expect(page.locator('#devices-revoke-result')).toContainText('AAAA-BBBB');
+  await expect(page.locator('#devices-revoke-result')).toContainText('révoqué et retiré du serveur');
   await expect(items).toHaveCount(1);
   expect(await page.evaluate(() => window.__vaultStub.deleted)).toContain('keys/mob-device-0002.enc');
   expect((await lastWrite(page)).devices.map((d) => d.id)).toEqual(['cur-device-0001']);

@@ -561,7 +561,7 @@ document.getElementById('otp-close-after-copy')?.addEventListener('change', (e) 
 });
 
 function isValidOtpPayload(otp) {
-  return !!otp && /^\d{4,8}$/.test(otp.code) && typeof otp.institution === 'string' &&
+  return !!otp && /^\d{4,12}$/.test(otp.code) && typeof otp.institution === 'string' &&
     typeof otp.recipientAccount === 'string' && Number.isFinite(otp.timestamp);
 }
 

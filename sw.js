@@ -172,7 +172,7 @@ self.addEventListener('push', (event) => {
       });
       return;
     }
-    if (!otp || otp.type !== 'VAULT_OTP' || !/^\d{4,8}$/.test(otp.code) ||
+    if (!otp || otp.type !== 'VAULT_OTP' || !/^\d{4,12}$/.test(otp.code) ||
         typeof otp.institution !== 'string' || typeof otp.recipientAccount !== 'string' ||
         !Number.isFinite(otp.timestamp)) {
       await self.registration.showNotification('Notification Vault', { body: 'Notification reçue mais illisible.', icon: '/vault/icon-192.png' });

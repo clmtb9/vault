@@ -5459,7 +5459,11 @@ async function startReversePairQr() {
           status.textContent = 'Session reçue, configuration du PC…';
           const { m, t, s } = await decryptReversePairResponse(privKey, res.payload);
           const userEntry = await setupLocalPinAccess(pin, m, deviceName);
-          if (t) await enrollDeviceEntry(userEntry, t).catch(() => {});
+          if (t) {
+            await enrollDeviceEntry(userEntry, t);
+          } else {
+            throw new Error('Jeton d’autorisation absent : autorisez cet appareil depuis votre téléphone.');
+          }
           await importSessionFromPair(m, s);
           document.getElementById('reverse-pair-pin').value = '';
           showLoadingOverlay('Déchiffrement du coffre...');

@@ -162,7 +162,7 @@ export async function setupLocalPinAccess(pin, masterB64, deviceName = '') {
 
   return {
     id: credId,
-    publicKey: bufToB64(cosePublicKey),
+    publicKey: bufToB64Url(cosePublicKey),
     counter: 0
   };
 }

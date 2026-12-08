@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MODULES: app.js vault-core.js upload-queue.js auto-lock.js settings.js settings-view.js clipboard.js otp.js expiry.js stats.js devices.js links.js page-range.js pdf-core.js pdf-share.js pdf-worker.js ocr-fields.js organize.js sw.js
+  MODULES: app.js vault-core.js upload-queue.js auto-lock.js settings.js settings-view.js clipboard.js otp.js expiry.js stats.js devices.js join-link.js links.js page-range.js pdf-core.js pdf-share.js pdf-worker.js ocr-fields.js organize.js sw.js
 
 jobs:
   build:

@@ -8,6 +8,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",
+    "@simplewebauthn/browser": "10.0.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.4.168",
     "qrcode-generator": "^2.0.4",

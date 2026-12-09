@@ -1,17 +1,32 @@
 export const API_URL = 'https://vaultns4fnm0pvd-vault-auth.functions.fnc.fr-par.scw.cloud';
 export const RP_ID = 'clmtb9.github.io';
+export const API_TIMEOUT_MS = 20000;
+const SLOW_SERVER_DELAY_MS = 3000;
+const PREFETCH_CHALLENGE_MAX_AGE_MS = 30000;
 const LOCAL_VAULT_STORAGE_KEY = 'vault_local_pc_cred_v1';
 
 let sessionToken = null;
 let masterKey = null;
 let currentCredentialId = null;
-let webauthnLib = null;
+let webauthnLibPromise = null;
+let prefetchedChallenge = null;
+
+function createAbortError() {
+  return Object.assign(new Error('Opération annulée.'), { name: 'AbortError' });
+}
+
+export function clearPrefetchedChallenge() {
+  prefetchedChallenge = null;
+}
 
 export async function getWebAuthn() {
-  if (!webauthnLib) {
-    webauthnLib = await import('https://esm.sh/@simplewebauthn/browser@10.0.0');
+  if (!webauthnLibPromise) {
+    webauthnLibPromise = import('./vendor/simplewebauthn-browser.mjs').catch((err) => {
+      webauthnLibPromise = null;
+      throw err;
+    });
   }
-  return webauthnLib;
+  return webauthnLibPromise;
 }
 
 export const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -33,6 +48,7 @@ export function isUnlocked() {
 export function lockVaultMemory() {
   sessionToken = null;
   masterKey = null;
+  clearPrefetchedChallenge();
 }
 
 async function deriveWrappingKey(prfOutput) {
@@ -79,17 +95,120 @@ export async function decryptData(key, combinedBuffer) {
   return crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
 }
 
-export async function apiCall(payload) {
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
-    },
-    body: JSON.stringify(payload)
-  });
-  if (!res.ok) throw new Error((await res.json()).error || 'Erreur serveur');
-  return res.json();
+export async function apiCall(payload, { timeoutMs = API_TIMEOUT_MS, signal, onSlow, slowMs = SLOW_SERVER_DELAY_MS } = {}) {
+  if (signal?.aborted) throw createAbortError();
+
+  const controller = new AbortController();
+  let timedOut = false;
+  let timeoutId = null;
+  let slowId = null;
+  const onExternalAbort = () => controller.abort();
+  if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
+  if (timeoutMs > 0) {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  }
+  if (typeof onSlow === 'function' && slowMs > 0) {
+    slowId = setTimeout(() => {
+      if (!controller.signal.aborted) onSlow();
+    }, slowMs);
+  }
+
+  try {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      let errMsg = res.status ? `Erreur serveur (${res.status})` : 'Erreur serveur';
+      try {
+        const errBody = await res.json();
+        if (errBody?.error) errMsg = errBody.error;
+      } catch (_) {}
+      throw new Error(errMsg);
+    }
+    return await res.json();
+  } catch (err) {
+    if (timedOut) {
+      throw new Error('Le serveur met trop de temps à répondre. Vérifiez votre connexion et réessayez.');
+    }
+    if (signal?.aborted || err?.name === 'AbortError') {
+      throw createAbortError();
+    }
+    throw err;
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+    if (slowId !== null) clearTimeout(slowId);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+export function prefetchAuthChallenge() {
+  if (isUnlocked()) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  if (prefetchedChallenge && (!prefetchedChallenge.resolvedAt || (Date.now() - prefetchedChallenge.resolvedAt) < PREFETCH_CHALLENGE_MAX_AGE_MS)) {
+    return prefetchedChallenge.promise;
+  }
+  const entry = { promise: null, resolvedAt: 0, data: null };
+  prefetchedChallenge = entry;
+  entry.promise = apiCall({ action: 'auth-challenge' }, { timeoutMs: API_TIMEOUT_MS })
+    .then((data) => {
+      if (prefetchedChallenge === entry) {
+        entry.data = data;
+        entry.resolvedAt = Date.now();
+      }
+      return data;
+    })
+    .catch(() => {
+      if (prefetchedChallenge === entry) prefetchedChallenge = null;
+      return null;
+    });
+  return entry.promise;
+}
+
+async function getAuthChallenge({ signal, onSlow, slowMs = SLOW_SERVER_DELAY_MS } = {}) {
+  if (signal?.aborted) throw createAbortError();
+  const entry = prefetchedChallenge;
+  prefetchedChallenge = null;
+
+  if (entry?.data && (Date.now() - entry.resolvedAt) < PREFETCH_CHALLENGE_MAX_AGE_MS) {
+    return entry.data;
+  }
+  if (entry && !entry.resolvedAt && entry.promise) {
+    let slowId = null;
+    let onAbort = null;
+    try {
+      if (typeof onSlow === 'function' && slowMs > 0) {
+        slowId = setTimeout(() => {
+          if (!signal?.aborted) onSlow();
+        }, slowMs);
+      }
+      const result = await new Promise((resolve, reject) => {
+        if (signal) {
+          onAbort = () => reject(createAbortError());
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+        Promise.resolve(entry.promise).then(resolve, reject);
+      });
+      if (result) return result;
+    } finally {
+      if (slowId !== null) clearTimeout(slowId);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    }
+    if (signal?.aborted) throw createAbortError();
+  }
+  return apiCall({ action: 'auth-challenge' }, { signal, onSlow, slowMs });
 }
 
 export async function s3Upload(fileKey, arrayBuffer) {
@@ -197,8 +316,8 @@ export async function changeLocalPin(oldPin, newPin) {
 }
 
 // Authentification auprès du serveur avec la clé ECDSA locale (signature WebAuthn simulée)
-async function authenticateWithStoredKey(secrets, stored) {
-  const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
+async function authenticateWithStoredKey(secrets, stored, { signal, onSlow } = {}) {
+  const { options, challengeToken } = await getAuthChallenge({ signal, onSlow });
 
   const rpIdHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(RP_ID)));
   const flags = new Uint8Array([0x05]); // UP (0x01) + UV (0x04)
@@ -245,7 +364,8 @@ async function authenticateWithStoredKey(secrets, stored) {
     clientExtensionResults: {}
   };
 
-  return apiCall({ action: 'auth-verify', challengeToken, credential });
+  if (signal?.aborted) throw createAbortError();
+  return apiCall({ action: 'auth-verify', challengeToken, credential }, { signal });
 }
 
 async function decryptLocalSecrets(pin) {
@@ -275,12 +395,17 @@ export async function testDeviceConnection(pin) {
 }
 
 // Déverrouillage via le code PIN / mot de passe local du PC
-export async function unlockWithLocalPin(pin, onProgress) {
+export async function unlockWithLocalPin(pin, onProgress, { signal } = {}) {
+  if (signal?.aborted) throw createAbortError();
   onProgress('1/3 Vérification du code PIN...');
   const { stored, secrets } = await decryptLocalSecrets(pin);
+  if (signal?.aborted) throw createAbortError();
 
   onProgress('2/3 Authentification auprès du serveur...');
-  const authRes = await authenticateWithStoredKey(secrets, stored);
+  const authRes = await authenticateWithStoredKey(secrets, stored, {
+    signal,
+    onSlow: () => onProgress('2/3 Réveil du serveur en cours...')
+  });
   sessionToken = authRes.sessionToken;
   currentCredentialId = stored.id;
 
@@ -323,19 +448,29 @@ function rawEcdsaToDer(raw) {
 }
 
 // Déverrouillage biométrique (Smartphone)
-export async function unlockWithBiometrics(onProgress) {
+export async function unlockWithBiometrics(onProgress, { signal } = {}) {
   onProgress('1/5 Demande de défi...');
-  const { startAuthentication } = await getWebAuthn();
-  const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
+  const [{ startAuthentication }, { options, challengeToken }] = await Promise.all([
+    getWebAuthn(),
+    getAuthChallenge({
+      signal,
+      onSlow: () => onProgress('1/5 Réveil du serveur en cours...')
+    })
+  ]);
+  if (signal?.aborted) throw createAbortError();
 
   onProgress('2/5 Attente empreinte...');
   options.extensions = { prf: { eval: { first: new TextEncoder().encode('coffre-master-wrap') } } };
   const credential = await startAuthentication(options);
+  if (signal?.aborted) throw createAbortError();
   const prfResult = credential.clientExtensionResults?.prf?.results?.first;
   if (!prfResult) throw new Error('Votre navigateur ne supporte pas WebAuthn PRF.');
 
   onProgress('3/5 Vérification serveur...');
-  const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential });
+  const authRes = await apiCall(
+    { action: 'auth-verify', challengeToken, credential },
+    { signal, onSlow: () => onProgress('3/5 Vérification serveur (lent)...') }
+  );
   sessionToken = authRes.sessionToken;
   currentCredentialId = credential.id;
 
@@ -357,8 +492,10 @@ export async function verifySensitiveAction() {
     await unlockWithLocalPin(pin, () => {});
     return;
   }
-  const { startAuthentication } = await getWebAuthn();
-  const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
+  const [{ startAuthentication }, { options, challengeToken }] = await Promise.all([
+    getWebAuthn(),
+    apiCall({ action: 'auth-challenge' })
+  ]);
   const credential = await startAuthentication(options);
   const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential });
   if (!authRes.sessionToken) throw new Error('Authentification biométrique refusée.');
@@ -382,19 +519,26 @@ export async function registerPasskey(username) {
 }
 
 // Liaison Clé Maître biométrique (Smartphone)
-export async function bindMasterKey(masterB64, onProgress) {
+export async function bindMasterKey(masterB64, onProgress, { signal } = {}) {
   onProgress('1/5 Demande de défi...');
-  const { startAuthentication } = await getWebAuthn();
-  const { options, challengeToken } = await apiCall({ action: 'auth-challenge' });
+  const [{ startAuthentication }, { options, challengeToken }] = await Promise.all([
+    getWebAuthn(),
+    getAuthChallenge({
+      signal,
+      onSlow: () => onProgress('1/5 Réveil du serveur en cours...')
+    })
+  ]);
+  if (signal?.aborted) throw createAbortError();
 
   onProgress('2/5 Attente empreinte...');
   options.extensions = { prf: { eval: { first: new TextEncoder().encode('coffre-master-wrap') } } };
   const credential = await startAuthentication(options);
+  if (signal?.aborted) throw createAbortError();
   const prfOutput = credential.clientExtensionResults?.prf?.results?.first;
   if (!prfOutput) throw new Error('Extension PRF absente.');
 
   onProgress('3/5 Vérification serveur...');
-  const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential });
+  const authRes = await apiCall({ action: 'auth-verify', challengeToken, credential }, { signal });
   sessionToken = authRes.sessionToken;
 
   onProgress('4/5 Chiffrement Clé Maître...');

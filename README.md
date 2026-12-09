@@ -29,7 +29,7 @@ PWA de coffre-fort chiffré, JavaScript vanilla (modules ES), publiée sur GitHu
 - Deux gestes pour conserver l'activation utilisateur : « Préparer » (affiche la taille réelle) puis « Partager » (`navigator.share({ files })`, repli en téléchargement si `canShare` échoue). Toute modification de la sélection ou des options invalide la préparation.
 - Options : filigrane « Copie pour X, date » ; « aplatir en images » (rendu PDF.js → JPEG → PDF : le texte d'origine disparaît réellement, aucun simple rectangle noir) ; « Enregistrer aussi dans le coffre » (la copie est liée à l'original, voir Liens).
 - Rappel au premier usage : le fichier partagé sort du chiffrement du coffre. Mémoire insuffisante : message clair (`explainPdfError`).
-- PDF.js est maintenant hébergé localement (`vendor/pdfjs/`, v4.4.168) ; Tesseract.js et SimpleWebAuthn restent chargés depuis `esm.sh`.
+- PDF.js (`vendor/pdfjs/`, v4.4.168) et SimpleWebAuthn (`vendor/simplewebauthn-browser.mjs`, v10.0.0) sont hébergés localement ; seul Tesseract.js reste chargé depuis `esm.sh`.
 - Limites : filigrane limité au Latin-1 ; le texte d'un PDF protégé par mot de passe n'est pas géré ; l'aplatissement rend ~1,8× et peut être lent sur de gros PDF.
 
 ## Liens entre éléments
@@ -77,7 +77,7 @@ PWA de coffre-fort chiffré, JavaScript vanilla (modules ES), publiée sur GitHu
 - Un retour d’arrière-plan avant le délai compte comme une activité.
 - Les noms de fichiers d’envois interrompus restent dans `localStorage` (`vault_upload_state_v1`) ; non traité ici.
 - Baisse du niveau de sécurité (délai plus long) sans ré-authentification : prévu avec l’écran de réglages.
-- PDF.js, Tesseract et SimpleWebAuthn sont encore chargés depuis `esm.sh` (incompatible avec une CSP stricte) : à traiter séparément.
+- Tesseract.js est encore chargé depuis `esm.sh` (incompatible avec une CSP stricte) : à traiter séparément.
 
 ## Tests
 

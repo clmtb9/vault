@@ -28,7 +28,8 @@ import {
   listAuthorizedDevices,
   requestEnrollToken,
   enrollDeviceEntry,
-  revokeDeviceBackend
+  revokeDeviceBackend,
+  prefetchAuthChallenge
 } from './vault-core.js';
 import { configureUploadQueue, enqueueFiles, showInterruptedUploads, hasActiveUploads, onUploadsIdle, purgeUploadUi, uploadSummary, abortAllUploads } from './upload-queue.js';
 import { createAutoLock } from './auto-lock.js';
@@ -96,16 +97,29 @@ function revokeBlobUrl(url) {
   URL.revokeObjectURL(url);
 }
 
-function showLoadingOverlay(message = 'Chargement...') {
+let loadingOverlayCancelHandler = null;
+
+function showLoadingOverlay(message = 'Chargement...', { onCancel } = {}) {
   const overlay = document.getElementById('loading-overlay');
   const label = document.getElementById('loading-overlay-text');
+  const cancelBtn = document.getElementById('btn-loading-overlay-cancel');
   if (label) label.textContent = message;
+  if (onCancel !== undefined) {
+    loadingOverlayCancelHandler = onCancel;
+    cancelBtn?.classList.toggle('hidden', !onCancel);
+  }
   overlay?.classList.remove('hidden');
 }
 
 function hideLoadingOverlay() {
+  loadingOverlayCancelHandler = null;
+  document.getElementById('btn-loading-overlay-cancel')?.classList.add('hidden');
   document.getElementById('loading-overlay')?.classList.add('hidden');
 }
+
+document.getElementById('btn-loading-overlay-cancel')?.addEventListener('click', () => {
+  loadingOverlayCancelHandler?.();
+});
 
 // --- GESTION DU BOUTON RETOUR (NAVIGATION MODALES & CONFIRMATION FERMETURE) ---
 function initBackNavigationGuard() {
@@ -1934,18 +1948,23 @@ async function saveVault() {
 }
 
 // --- DÉVERROUILLAGE PAR PIN PC ---
+let isPinUnlockInProgress = false;
+
 document.getElementById('pin-login-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (isPinUnlockInProgress) return;
+  isPinUnlockInProgress = true;
   const status = document.getElementById('login-status');
   const pinInput = document.getElementById('login-pin-input');
+  const controller = new AbortController();
   try {
-    showLoadingOverlay('Vérification du code PIN...');
+    showLoadingOverlay('Vérification du code PIN...', { onCancel: () => controller.abort() });
     await unlockWithLocalPin(pinInput.value, (msg) => {
       status.textContent = msg;
       showLoadingOverlay(msg);
-    });
+    }, { signal: controller.signal });
     status.textContent = 'Chargement du coffre...';
-    showLoadingOverlay('Déchiffrement du coffre...');
+    showLoadingOverlay('Déchiffrement du coffre...', { onCancel: null });
     onVaultUnlocked();
     await loadVault();
     pinInput.value = '';
@@ -1955,8 +1974,11 @@ document.getElementById('pin-login-form')?.addEventListener('submit', async (e) 
     runAfterUnlockTasks();
   } catch (err) {
     if (isUnlocked()) lockNow('error', { broadcast: false });
-    status.textContent = 'Erreur : ' + err.message;
+    status.textContent = err?.name === 'AbortError'
+      ? 'Déverrouillage annulé.'
+      : 'Erreur : ' + err.message;
   } finally {
+    isPinUnlockInProgress = false;
     hideLoadingOverlay();
   }
 });
@@ -1968,14 +1990,15 @@ async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
   if (isBioUnlockInProgress) return;
   isBioUnlockInProgress = true;
   const status = document.getElementById('login-status');
+  const controller = new AbortController();
   try {
-    showLoadingOverlay('Authentification biométrique...');
+    showLoadingOverlay('Authentification biométrique...', { onCancel: () => controller.abort() });
     await unlockWithBiometrics((msg) => {
       status.textContent = msg;
       showLoadingOverlay(msg);
-    });
+    }, { signal: controller.signal });
     status.textContent = 'Chargement du coffre...';
-    showLoadingOverlay('Déchiffrement du coffre...');
+    showLoadingOverlay('Déchiffrement du coffre...', { onCancel: null });
     onVaultUnlocked();
     await loadVault();
     status.textContent = '';
@@ -1984,7 +2007,9 @@ async function triggerBiometricUnlock({ silentOnFail = false } = {}) {
     runAfterUnlockTasks();
   } catch (e) {
     if (isUnlocked()) lockNow('error', { broadcast: false });
-    if (silentOnFail) {
+    if (e?.name === 'AbortError') {
+      status.textContent = 'Déverrouillage annulé.';
+    } else if (silentOnFail) {
       status.textContent = '';
     } else {
       status.textContent = 'Erreur : ' + e.message;
@@ -2000,9 +2025,14 @@ document.getElementById('btn-unlock').onclick = () => triggerBiometricUnlock({ s
 // Sur téléphone (et sans code PIN PC configuré), demander immédiatement l'empreinte à l'ouverture
 const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 if (isMobileDevice && !hasLocalPinAccount()) {
-  window.addEventListener('DOMContentLoaded', () => {
-    triggerBiometricUnlock({ silentOnFail: true });
-  });
+  const startMobileUnlock = () => triggerBiometricUnlock({ silentOnFail: true });
+  if (document.readyState === 'complete') {
+    queueMicrotask(startMobileUnlock);
+  } else {
+    window.addEventListener('DOMContentLoaded', startMobileUnlock, { once: true });
+  }
+} else {
+  prefetchAuthChallenge();
 }
 
 // --- VERROUILLAGE (manuel, automatique, autres onglets) ---

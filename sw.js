@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vault-clmtb9-v54';
+const CACHE_NAME = 'vault-clmtb9-v55';
 const SHARE_INBOX = 'vault-share-inbox';
 const EXPIRY_CACHE = 'vault-expiry-meta';
 const EXPIRY_URL = '/vault/expiry-schedule.json';
@@ -98,6 +98,17 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET' || !e.request.url.startsWith('https://clmtb9.github.io')) return;
+  if (url.pathname.startsWith('/vault/vendor/')) {
+    e.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(e.request).then((cached) => cached || fetch(e.request).then((res) => {
+          if (res.ok) cache.put(e.request, res.clone());
+          return res;
+        }))
+      )
+    );
+    return;
+  }
   // 'no-cache' : revalidation systématique (ETag) pour ne jamais servir une ancienne version issue du cache HTTP de GitHub Pages (max-age=600)
   e.respondWith(
     fetch(e.request, { cache: 'no-cache' })
